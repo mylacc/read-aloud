@@ -356,32 +356,39 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             i += 1
         return trim(_highpass(x[i * win :], hp_hz), floor=0.04)[: int(RATE * max_ms / 1000)]
 
-    def zcr_fricative(carrier: str, zcr_min: float, max_ms: int = 300, ls: float = 2.0, ns: float = 0.6) -> np.ndarray:
-        """Extract the natural, unlooped high-ZCR unvoiced fricative span (zero metallic looping, zero trailing vowel)."""
-        x = synth_ipa(carrier, length_scale=ls, noise_scale=ns)
-        win = int(RATE * 0.01)
-        n = len(x) // win
-        best_a = best_b = 0
-        cur_a = -1
-        miss = 0
-        for i in range(n):
-            frame = x[i * win : (i + 1) * win]
-            rms = float(np.sqrt((frame**2).mean()))
-            zcr = float(((frame[:-1] * frame[1:]) < 0).mean())
-            if rms > 0.003 and zcr >= zcr_min:
-                if cur_a < 0:
-                    cur_a = i
-                miss = 0
-                if (i + 1 - cur_a) > (best_b - best_a):
-                    best_a, best_b = cur_a, i + 1
-            elif cur_a >= 0 and miss < 1 and rms > 0.002 and zcr >= zcr_min - 0.04:
-                miss += 1
-            else:
-                cur_a = -1
-                miss = 0
-        a = min(best_b - 2, best_a + 1)
-        b = max(a + 4, best_b - 1)
-        return x[a * win : b * win][: int(RATE * max_ms / 1000)]
+    def zcr_fricative(carrier: str, zcr_min: float, max_ms: int = 300, min_ms: int = 180, ls: float = 2.0, ns: float = 0.6) -> np.ndarray:
+        """Extract the natural, unlooped high-ZCR unvoiced fricative span (retrying if VITS noise shrinks it)."""
+        best_seg = np.zeros(0, dtype=np.float32)
+        for _ in range(6):
+            x = synth_ipa(carrier, length_scale=ls, noise_scale=ns)
+            win = int(RATE * 0.01)
+            n = len(x) // win
+            best_a = best_b = 0
+            cur_a = -1
+            miss = 0
+            for i in range(n):
+                frame = x[i * win : (i + 1) * win]
+                rms = float(np.sqrt((frame**2).mean()))
+                zcr = float(((frame[:-1] * frame[1:]) < 0).mean())
+                if rms > 0.0025 and zcr >= zcr_min:
+                    if cur_a < 0:
+                        cur_a = i
+                    miss = 0
+                    if (i + 1 - cur_a) > (best_b - best_a):
+                        best_a, best_b = cur_a, i + 1
+                elif cur_a >= 0 and miss < 1 and rms > 0.002 and zcr >= zcr_min - 0.04:
+                    miss += 1
+                else:
+                    cur_a = -1
+                    miss = 0
+            a = min(best_b - 2, best_a + 1)
+            b = max(a + 4, best_b - 1)
+            seg = x[a * win : b * win][: int(RATE * max_ms / 1000)]
+            if len(seg) > len(best_seg):
+                best_seg = seg
+            if len(best_seg) >= int(RATE * min_ms / 1000):
+                break
+        return best_seg
 
     def cut_voiced_tail(carrier: str, past_peak_ms: int = 140, drop_end_ms: int = 0, max_s: float = 0.25, thresh: float = 0.14, ls: float = 1.45) -> np.ndarray:
         """Synthesize carrier + lengthened voiced continuant; keep pure steady-state consonant (dropping any release vowel)."""
@@ -409,16 +416,28 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         return x[start_i * win : end_i * win]
 
     def synth_pure_h() -> np.ndarray:
-        """Natural warm breathing-out 'h' exhale before voicing starts."""
-        x = trim(synth_ipa("hhˈɑː", length_scale=2.0, noise_scale=0.6), floor=0.012)
-        lf = _low_freq_env(x)
-        win = int(RATE * 0.01)
-        p = int(lf.argmax())
-        i = p
-        while i > 0 and lf[i] > 0.035 * float(lf[p]):
-            i -= 1
-        end = max(int(RATE * 0.12), i * win)
-        return x[: min(end, int(RATE * 0.17))]
+        """Warm, natural breathing-out 'h' exhale before voicing starts in slowed 'hˈɑː'."""
+        best_seg = np.zeros(0, dtype=np.float32)
+        for _ in range(6):
+            x = synth_ipa("hˈɑː", length_scale=4.5, noise_scale=0.90)
+            lf = _low_freq_env(x)
+            env = envelope(x)
+            win = int(RATE * 0.01)
+            p = int(lf.argmax())
+            i = p
+            while i > 0 and lf[i] > 0.02 * float(lf[p]):
+                i -= 1
+            a = i
+            while a > 0 and env[a - 1] > 0.002:
+                a -= 1
+            seg = x[a * win : i * win]
+            if len(seg) > int(RATE * 0.18):
+                seg = seg[-int(RATE * 0.18) :]
+            if len(seg) > len(best_seg):
+                best_seg = seg
+            if len(best_seg) >= int(RATE * 0.14):
+                break
+        return fade(best_seg, in_s=0.015, out_s=0.05)
 
     def cut_final_g() -> np.ndarray:
         """Crisp hard voiced 'g' release after vowel closure in 'ˈɪɡ'."""
@@ -486,13 +505,13 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "y":
             clips[sid] = trim(synth_ipa("jˈɪ", 1.35))[: int(RATE * 0.18)]
         elif sid == "f":
-            clips[sid] = zcr_fricative("ˈɑːffff", zcr_min=0.22, max_ms=260, ls=2.1)
+            clips[sid] = zcr_fricative("lˈiːf", zcr_min=0.22, max_ms=280, min_ms=230, ls=2.4, ns=0.65)
         elif sid == "s":
-            clips[sid] = zcr_fricative("ˈɑːssss", zcr_min=0.36, max_ms=290, ls=2.0)
+            clips[sid] = zcr_fricative("ˈɑːssss", zcr_min=0.36, max_ms=290, min_ms=220, ls=2.0)
         elif sid == "sh":
-            clips[sid] = zcr_fricative("ˈɪʃʃʃʃ", zcr_min=0.30, max_ms=290, ls=2.0)
+            clips[sid] = zcr_fricative("hˈʌʃ", zcr_min=0.30, max_ms=320, min_ms=250, ls=2.4, ns=0.65)
         elif sid == "th":
-            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.15, max_ms=240, ls=2.2)
+            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.15, max_ms=240, min_ms=130, ls=2.2)
         elif sid == "l":
             clips[sid] = cut_voiced_tail("ˈɪlːlːlːlː", past_peak_ms=140, drop_end_ms=140, max_s=0.19, thresh=0.12, ls=1.8)
         elif sid == "m":
@@ -511,6 +530,9 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             clips[sid] = cut_voiced_tail("mˈɛʒʒʒʒ", past_peak_ms=260, drop_end_ms=40, max_s=0.23, thresh=0.12, ls=2.0)
         elif sid == "r":
             clips[sid] = cut_voiced_tail("ˈɑː" + (ipa + "ː") * 3, past_peak_ms=170, max_s=0.24, thresh=0.14)
+        elif sid == "uu":
+            x = trim(synth_ipa("bˈʊk", length_scale=1.7, noise_scale=0.4), floor=0.03)
+            clips[sid] = x[int(RATE * 0.07) : int(RATE * 0.23)]
         else:
             v_ipa, ls, max_s = vowel_ipa[sid]
             clips[sid] = trim(synth_ipa(v_ipa, ls))[: int(RATE * max_s)]
@@ -519,8 +541,14 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
 
 def cmd_synth(args: argparse.Namespace) -> None:
     out = Path(args.out) if args.out else REPO / "public" / "phonograms"
+    only = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
     if args.engine == "piper":
-        clips = _synth_piper(Path(args.model) if args.model else None)
+        fresh = _synth_piper(Path(args.model) if args.model else None)
+        if only:
+            existing, _ = read_pack(out)
+            clips = {sid: (fresh[sid] if sid in only else existing[sid]) for sid in IDS}
+        else:
+            clips = fresh
         write_pack(clips, out, "synthetic", {"credit": PIPER_CREDIT})
         return
     here = Path(__file__).resolve().parent
@@ -568,6 +596,7 @@ def main() -> None:
     sy.add_argument("--out", help="pack folder (default: public/phonograms)")
     sy.add_argument("--engine", choices=["piper", "apple"], default="piper", help="voice engine (default: piper)")
     sy.add_argument("--model", help="path to a local Piper .onnx voice model (downloads en_US-lessac-high if omitted)")
+    sy.add_argument("--only", help="comma-separated sound ids to regenerate while keeping all other existing clips unchanged")
     sy.add_argument("--voice", default=SYNTH_VOICE, help="macOS voice id when --engine apple")
     sy.set_defaults(fn=cmd_synth)
     args = ap.parse_args()
