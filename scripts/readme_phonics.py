@@ -10,8 +10,8 @@ either side so a very short sound such as "t" is not clipped when a browser star
 
 GitHub strips audio players and scripts from READMEs, so a README can't play a sound in place. The
 script also writes docs/sounds/index.html, a sound board with a real play button per sound, served by
-GitHub Pages (Settings > Pages > Deploy from a branch: main, /docs) at BOARD below; each README
-"Hear it" link opens the board at that sound. Needs ffmpeg (with libmp3lame) to write the samples.
+GitHub Pages (Settings > Pages > Deploy from a branch: main, /docs) at BOARD below, and the README
+links to it. Needs ffmpeg (with libmp3lame) to write the samples.
 """
 
 from __future__ import annotations
@@ -74,21 +74,12 @@ def board_url(repo: str) -> str:
 
 def sounds_md(sounds, repo: str) -> str:
     board = board_url(repo)
-
-    def table(rows):
-        lines = ["| Sound | As in | Hear it |", "|---|---|---|"]
-        lines += [f"| {slashes(say)} | {word} | [▶ Play]({board}#{sid}) |" for sid, say, word in rows]
-        return "\n".join(lines)
-
     return "\n".join([
-        f"<details>\n<summary><b>The {len(sounds)} sounds</b> the hints play, with a sample of each</summary>\n",
-        f"🔊 **[Open the sound board]({board})**: every sound plays in place with one tap. "
-        "GitHub can't play audio inside a README, so each ▶ Play below opens the board at that sound. "
-        "The samples are the built-in pack's computer-made Piper voice.\n",
-        "**Consonant sounds**\n", table(sounds[:CONSONANTS]), "", "**Vowel sounds**\n", table(sounds[CONSONANTS:]), "",
-        "Hear every sound inside 21 common words, or try any word against your ticked patterns, on the **Sound-It-Out Tester** (`/sounds.html`). "
-        "The built-in sounds are computer-made stand-ins; see [Custom Phonogram Recordings](#custom-phonogram-recordings) to use your own voice.\n",
-        "</details>",
+        f"**The {len(sounds)} sounds the hints play:** 🔊 **[hear every one on the sound board]({board})**, where each sound "
+        "plays in place with one tap. The samples are the built-in pack's computer-made Piper voice.\n",
+        "In the app, the **Sound-It-Out Tester** (`/sounds.html`) plays every sound inside 21 common words and tries any word against "
+        "your ticked patterns. To use your own voice instead of the computer-made sounds, see "
+        "[Custom Phonogram Recordings](#custom-phonogram-recordings).",
     ])
 
 

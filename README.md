@@ -184,71 +184,9 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 <!-- phonics-patterns:end -->
 
 <!-- phonics-sounds:start -->
-<details>
-<summary><b>The 47 sounds</b> the hints play, with a sample of each</summary>
+**The 47 sounds the hints play:** 🔊 **[hear every one on the sound board](https://mylacc.github.io/read-aloud/sounds/)**, where each sound plays in place with one tap. The samples are the built-in pack's computer-made Piper voice.
 
-🔊 **[Open the sound board](https://mylacc.github.io/read-aloud/sounds/)**: every sound plays in place with one tap. GitHub can't play audio inside a README, so each ▶ Play below opens the board at that sound. The samples are the built-in pack's computer-made Piper voice.
-
-**Consonant sounds**
-
-| Sound | As in | Hear it |
-|---|---|---|
-| /b/ | bat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#b) |
-| /d/ | dog | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#d) |
-| /fff/ | fan | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#f) |
-| /g/ | go | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#g) |
-| /h/ | hat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#h) |
-| /j/ | jam | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#j) |
-| /k/ | kit | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#k) |
-| /lll/ | leg | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#l) |
-| /mmm/ | man | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#m) |
-| /nnn/ | net | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#n) |
-| /p/ | pig | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#p) |
-| /rrr/ | red | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#r) |
-| /sss/ | sun | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#s) |
-| /t/ | top | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#t) |
-| /vvv/ | van | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#v) |
-| /w/ | wet | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#w) |
-| /y/ | yes | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#y) |
-| /zzz/ | zip | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#z) |
-| /ch/ | chin | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ch) |
-| /shh/ | ship | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#sh) |
-| /th/ (soft) | thin | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#th) |
-| /th/ (buzzing) | this | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#dh) |
-| /zh/ | treasure | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#zh) |
-| /ng/ | ring | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ng) |
-| /ks/ | box | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ks) |
-| /kw/ | queen | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#kw) |
-
-**Vowel sounds**
-
-| Sound | As in | Hear it |
-|---|---|---|
-| /ă/ | cat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#a) |
-| /ĕ/ | bed | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#e) |
-| /ĭ/ | sit | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#i) |
-| /ŏ/ | hot | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#o) |
-| /ŭ/ | cup | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#u) |
-| /ā/ | cake | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ay) |
-| /ē/ | tree | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ee) |
-| /ī/ | bike | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ie) |
-| /ō/ | home | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oe) |
-| /ū/ (you) | cute | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#yoo) |
-| /oo/ | moon | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oo) |
-| /oo/ (short) | book | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#uu) |
-| /aw/ | saw | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#aw) |
-| /ow/ | cow | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ow) |
-| /oy/ | boy | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oy) |
-| /uh/ (schwa) | about | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#uh) |
-| /er/ | her | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#er) |
-| /ar/ | car | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ar) |
-| /or/ | corn | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#or) |
-| /air/ | hair | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#air) |
-| /ear/ | hear | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ear) |
-
-Hear every sound inside 21 common words, or try any word against your ticked patterns, on the **Sound-It-Out Tester** (`/sounds.html`). The built-in sounds are computer-made stand-ins; see [Custom Phonogram Recordings](#custom-phonogram-recordings) to use your own voice.
-
-</details>
+In the app, the **Sound-It-Out Tester** (`/sounds.html`) plays every sound inside 21 common words and tries any word against your ticked patterns. To use your own voice instead of the computer-made sounds, see [Custom Phonogram Recordings](#custom-phonogram-recordings).
 <!-- phonics-sounds:end -->
 
 ## Quick Start (Docker Compose)
@@ -300,7 +238,7 @@ npm run dev
 
 ### Custom Phonogram Recordings
 
-The app ships with synthesized phonogram audio in `public/phonograms/` generated with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT). You can audition all 47 sounds inside 21 common words on `/sounds.html`, regenerate the stand-in pack with `uv run --with piper-tts --with numpy python tools/phonics/clips.py synth`, or record your own voice using `tools/phonics/clips.py` and drop `index.json` and `sounds.wav` into `data/phonograms/`. After changing the built-in pack, run `python3 scripts/readme_phonics.py` to refresh the sound list and samples in this README (`--check` reports whether it is out of date).
+The app ships with synthesized phonogram audio in `public/phonograms/` generated with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT). You can audition all 47 sounds inside 21 common words on `/sounds.html`, regenerate the stand-in pack with `uv run --with piper-tts --with numpy python tools/phonics/clips.py synth`, or record your own voice using `tools/phonics/clips.py` and drop `index.json` and `sounds.wav` into `data/phonograms/`. After changing the built-in pack, run `python3 scripts/readme_phonics.py` to refresh this README's phonics lists and the sound board's samples (`--check` reports whether the README is out of date).
 
 ### Narrator Audio Worker
 
