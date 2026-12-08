@@ -492,7 +492,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "sh":
             clips[sid] = zcr_fricative("ˈɪʃʃʃʃ", zcr_min=0.30, max_ms=290, ls=2.0)
         elif sid == "th":
-            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.18, max_ms=240, ls=2.2)
+            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.15, max_ms=240, ls=2.2)
         elif sid == "l":
             clips[sid] = cut_voiced_tail("ˈɪlːlːlːlː", past_peak_ms=140, drop_end_ms=140, max_s=0.19, thresh=0.12, ls=1.8)
         elif sid == "m":
