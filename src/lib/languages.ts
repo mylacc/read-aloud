@@ -1,0 +1,20 @@
+// Tesseract traineddata codes offered in the UI (17 common languages).
+export const OCR_LANGUAGES: { code: string; name: string }[] = [
+  { code: "eng", name: "English" },
+  { code: "deu", name: "German" },
+  { code: "fra", name: "French" },
+  { code: "spa", name: "Spanish" },
+  { code: "ita", name: "Italian" },
+  { code: "por", name: "Portuguese" },
+  { code: "nld", name: "Dutch" },
+  { code: "swe", name: "Swedish" },
+  { code: "pol", name: "Polish" },
+  { code: "rus", name: "Russian" },
+  { code: "ukr", name: "Ukrainian" },
+  { code: "tur", name: "Turkish" },
+  { code: "ara", name: "Arabic" },
+  { code: "hin", name: "Hindi" },
+  { code: "jpn", name: "Japanese" },
+  { code: "kor", name: "Korean" },
+  { code: "chi_sim", name: "Chinese (Simplified)" },
+];

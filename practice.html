@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbf7ee" />
+    <title>Word Practice | Read Aloud</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8892b'/%3E%3Cpath d='M7 9c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1z' fill='%23fff'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="bar no-print">
+      <a class="btn icon" href="./reader.html" aria-label="Back to my books">‹</a>
+      <h1>Word practice</h1>
+      <div class="bar-actions">
+        <a class="btn" href="./review.html">Report</a>
+      </div>
+    </header>
+
+    <nav class="mode-bar no-print" aria-label="Practice modes">
+      <div class="mode-tabs" role="tablist" aria-label="Practice mode">
+        <button id="tab-cards" type="button" role="tab" aria-selected="true" aria-controls="panel-cards" class="mode-tab">Flashcards</button>
+        <button id="tab-quiz" type="button" role="tab" aria-selected="false" aria-controls="panel-quiz" class="mode-tab">Listen &amp; Pick</button>
+        <button id="tab-print" type="button" role="tab" aria-selected="false" aria-controls="panel-print" class="mode-tab">Print Cards</button>
+      </div>
+      <div class="filter-bar" role="group" aria-label="Word list filter">
+        <button type="button" class="filter-chip" data-filter="todo" aria-pressed="true">To practice <span id="count-todo" class="chip-count">0</span></button>
+        <button type="button" class="filter-chip" data-filter="repeated" aria-pressed="false">Repeated <span id="count-repeated" class="chip-count">0</span></button>
+        <button type="button" class="filter-chip" data-filter="mastered" aria-pressed="false">Mastered <span id="count-mastered" class="chip-count">0</span></button>
+      </div>
+    </nav>
+
+    <main id="practice-main" class="practice-main">
+      <p id="status" class="status">Loading your words…</p>
+
+      <section id="panel-cards" role="tabpanel" aria-labelledby="tab-cards" hidden>
+        <div class="deck-meta no-print">
+          <span id="deck-counter" class="deck-counter"></span>
+          <span id="deck-stars-total" class="deck-stars-total"></span>
+        </div>
+        <article id="flashcard" class="flashcard" aria-label="Current word card">
+          <div class="flashcard-top">
+            <span id="card-badge" class="word-badge"></span>
+            <div id="card-stars" class="stars" aria-label="Mastery stars"></div>
+          </div>
+          <button id="card-word-btn" type="button" class="word-stage" aria-label="Hear this word">
+            <span id="card-word" class="word-display"></span>
+          </button>
+          <p id="card-hint" class="word-hint"></p>
+          <p id="card-context" class="word-context"></p>
+          <div class="card-audio-actions">
+            <button id="btn-hear" type="button" class="btn action-btn">🔊 Hear word</button>
+            <button id="btn-slow" type="button" class="btn action-btn">🐢 Say slowly</button>
+            <button id="btn-sound" type="button" class="btn action-btn">🧩 Sound it out</button>
+          </div>
+          <div class="card-progress-actions">
+            <button id="btn-got-it" type="button" class="btn primary big-action">★ I read it!</button>
+            <button id="btn-practice-more" type="button" class="btn big-action">Keep practicing</button>
+            <button id="btn-reset-word" type="button" class="btn" hidden>Practice again</button>
+          </div>
+        </article>
+        <div class="deck-nav no-print">
+          <button id="btn-prev" type="button" class="btn">← Previous</button>
+          <button id="btn-shuffle" type="button" class="btn">Shuffle</button>
+          <button id="btn-next" type="button" class="btn">Next →</button>
+        </div>
+        <div id="word-strip" class="word-strip no-print" aria-label="Words in this list"></div>
+      </section>
+
+      <section id="panel-quiz" role="tabpanel" aria-labelledby="tab-quiz" hidden>
+        <div class="quiz-head">
+          <p id="quiz-streak" class="quiz-streak">Streak: 0</p>
+          <div class="quiz-audio">
+            <button id="quiz-play" type="button" class="btn primary big-action">🔊 Play word</button>
+            <button id="quiz-slow" type="button" class="btn">🐢 Slower</button>
+            <button id="quiz-hint" type="button" class="btn">🧩 Sound hint</button>
+          </div>
+          <p id="quiz-feedback" class="quiz-feedback" aria-live="polite"></p>
+        </div>
+        <div id="quiz-choices" class="quiz-grid" role="group" aria-label="Word choices"></div>
+      </section>
+
+      <section id="panel-print" role="tabpanel" aria-labelledby="tab-print" hidden>
+        <div class="print-toolbar no-print">
+          <div>
+            <h2>Printable flashcards</h2>
+            <p class="muted">Cut along the dashed lines — 8 big cards per sheet.</p>
+          </div>
+          <button id="btn-print" type="button" class="btn primary">🖨️ Print flashcards</button>
+        </div>
+        <div id="print-grid" class="print-grid"></div>
+      </section>
+    </main>
+
+    <div id="live-status" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+    <script type="module" src="/src/practice.ts"></script>
+  </body>
+</html>

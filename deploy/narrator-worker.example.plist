@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The narrator worker (tools/narrator/worker.py) as a LaunchAgent on the processing machine.
+  It finds the book server from EBOOKS_SERVER_URL in .env.local (see .env.example).
+  Install (replaces /Users/YOU and the repo path with yours):
+    sed -e "s#/Users/YOU#$HOME#g" -e "s#REPO_DIR#$PWD#g" deploy/narrator-worker.example.plist \
+      > ~/Library/LaunchAgents/local.ebooks-narrator.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.ebooks-narrator.plist
+  Restart after changing worker code:  launchctl kickstart -k gui/$(id -u)/local.ebooks-narrator
+  Log: ~/Library/Logs/ebooks-narrator.log
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.ebooks-narrator</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOU/.venvs/narrator/bin/python</string>
+    <string>REPO_DIR/tools/narrator/worker.py</string>
+  </array>
+  <key>WorkingDirectory</key><string>REPO_DIR</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Standard</string>
+  <key>StandardOutPath</key><string>/Users/YOU/Library/Logs/ebooks-narrator.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/ebooks-narrator.log</string>
+</dict>
+</plist>

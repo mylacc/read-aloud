@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/
+.env.local
+.DS_Store
+.vitest/
+__pycache__/
+*.pyc

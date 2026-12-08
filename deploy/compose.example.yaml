@@ -1,0 +1,20 @@
+# Ebooks book server as a Docker Compose project. Copy this file to compose.yaml in a folder
+# of its own on your server. Replace
+# /path/to/ebooks with the folder that holds app/ and data/. `npm run deploy` copies the
+# built app and server into app/ (EBOOKS_SHARE_DIR in .env.local is that same folder as the
+# deploying machine mounts it); books are stored in data/ and are never touched by the sync.
+# Bug-report settings (Gitea URL and repo) go in data/settings.env, see README.md.
+services:
+  ebooks:
+    image: python:3.12-alpine
+    container_name: ebooks
+    command: ["python", "/app/server/server.py", "--port", "8097", "--static", "/app/dist", "--data", "/data"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - /path/to/ebooks/app:/app:ro
+      - /path/to/ebooks/data:/data
+    ports:
+      - "8097:8097"
+    restart: unless-stopped

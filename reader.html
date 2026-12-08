@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#fbf7ee" />
+    <title>Read Aloud</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8892b'/%3E%3Cpath d='M7 9c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1z' fill='%23fff'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="demo-banner" class="demo-banner" role="status" hidden>
+      <span><b>Demo mode</b> · taps on this device aren't counted in the reading report</span>
+      <button id="demo-off" type="button" class="btn">Turn off</button>
+    </div>
+
+    <!-- Library -->
+    <section id="library-view">
+      <header class="bar">
+        <h1>My books</h1>
+        <div class="bar-actions">
+          <a class="btn" href="./practice.html">Word practice</a>
+          <label class="btn primary" for="snap-input">Snap a page</label>
+          <label class="btn" for="import-input">Import</label>
+          <input id="import-input" type="file" accept=".json,application/json" hidden />
+          <a class="btn" href="./">Make a book</a>
+        </div>
+      </header>
+      <input id="snap-input" type="file" accept="image/*" capture="environment" hidden />
+      <p class="snap-hint">Reading on a Kindle or a paper book? Tap <b>Snap a page</b>, take a photo of the page, then tap any word in the photo to hear it.</p>
+      <div id="library-empty" class="empty" hidden>
+        <p>No books yet. Use <a href="./">Make a book</a> to turn page images, a comic, or a DRM-free EPUB into a book, then press <b>Read aloud</b>.</p>
+        <p class="empty-actions"><button id="sample-book-btn" type="button" class="btn primary">Try a sample story</button></p>
+      </div>
+      <ul id="library-list" class="library"></ul>
+      <footer class="grownups-foot">
+        <button id="grownups-btn" type="button" class="btn grownups-btn">Grown-ups (press and hold)</button>
+        <div id="grownups" class="grownups" hidden>
+          <a class="btn primary" href="./review.html">Reading report</a>
+          <label class="check"><input id="demo-toggle" type="checkbox" /> Demo mode on this device (my taps don't count)</label>
+          <p class="help">Demo mode is for showing the reader off or testing it. It is remembered on this device only and shows a banner while it is on.</p>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Reading -->
+    <section id="book-view" hidden>
+      <header class="bar reading-bar">
+        <button id="back-btn" type="button" class="btn icon" aria-label="Back to my books">‹</button>
+        <h1 id="book-title"></h1>
+        <button id="settings-btn" type="button" class="btn icon" aria-label="Reading settings" aria-expanded="false">Aa</button>
+      </header>
+
+      <div id="narrator-offer" class="narrator-offer" hidden>
+        <span>Have this book's audiobook? Taps can play the narrator's voice.</span>
+        <button id="narrator-offer-add" type="button" class="btn primary">Add narrator audio</button>
+        <button id="narrator-offer-no" type="button" class="btn">Not now</button>
+      </div>
+      <div id="settings" class="settings" hidden>
+        <fieldset id="tap-voice" class="tap-voice" hidden>
+          <legend>Tapped words say:</legend>
+          <label class="check"><input type="radio" name="tap-voice" value="narrator" /> Narrator</label>
+          <label class="check"><input type="radio" name="tap-voice" value="computer" /> Computer voice</label>
+          <p id="tap-voice-note" class="help" hidden></p>
+        </fieldset>
+        <label>Voice <select id="voice"></select></label>
+        <label>Speed <input id="rate" type="range" min="0.5" max="1.2" step="0.05" /><output id="rate-out"></output></label>
+        <label>Text size
+          <span class="seg" id="size">
+            <button type="button" data-v="s">A</button><button type="button" data-v="m">A</button><button type="button" data-v="l">A</button><button type="button" data-v="xl">A</button>
+          </span>
+        </label>
+        <label>Letters
+          <span class="seg" id="font">
+            <button type="button" data-v="rounded">Rounded</button><button type="button" data-v="serif">Book</button><button type="button" data-v="mono">Wide</button><button type="button" data-v="clear">Clear</button><button type="button" data-v="dyslexic">OpenDyslexic</button>
+          </span>
+        </label>
+        <label class="check"><input id="spacing" type="checkbox" /> Extra letter and line spacing</label>
+        <label class="check"><input id="slow-repeat" type="checkbox" /> Second tap on a word says it slower</label>
+        <button id="test-voice" type="button" class="btn">Test voice</button>
+        <button id="grownup-settings-btn" type="button" class="btn edit-words">🔒 Grown-up settings (press and hold)</button>
+        <div id="grownup-settings" class="grownup-settings" hidden>
+          <label>Press-and-hold reads
+            <select id="hold-voice">
+              <option value="off">Off</option>
+              <option value="computer">Computer voice</option>
+              <option id="hold-voice-narrator" value="narrator">Narrator when available</option>
+            </select>
+          </label>
+          <label id="narration-clips-row">Narration words play
+            <select id="narration-clips">
+              <option value="page">As read on the page</option>
+              <option value="clean">A clean clip of the word (dialogue stays as read)</option>
+            </select>
+          </label>
+          <label class="check"><input id="mark-computer" type="checkbox" /> Outline words a tap says with the computer voice</label>
+          <fieldset id="hint-settings" class="tap-voice hint-settings">
+            <legend>Sound-it-out hints</legend>
+            <label class="check"><input id="hints-on" type="checkbox" /> In this book, a tapped word gives its sounds first, then the word</label>
+            <div id="hint-options" class="hint-options" hidden>
+              <label>Hints before the word is said
+                <select id="hint-steps">
+                  <option value="1">1: its sounds</option>
+                  <option value="2">2: its sounds, then syllables or a slow blend</option>
+                </select>
+              </label>
+              <label class="check"><input id="hint-marks" type="checkbox" /> The second hint also shows the word marked up: C and V under the letters, where it splits (VC/CV), each syllable's type, and a short or long mark over the vowel</label>
+              <label id="hint-terms-row">Words used on that card <select id="hint-terms"></select></label>
+              <label class="check"><input id="hint-glow" type="checkbox" /> Short words glow for a moment before they are said (a tap on the next word takes it back)</label>
+              <div id="hint-last" class="hint-last" hidden>
+                <p id="hint-last-text" class="help"></p>
+                <button id="hint-last-tick" type="button" class="btn" hidden></button>
+              </div>
+              <details>
+                <summary>Patterns the reader knows (<span id="hint-known-count"></span>)</summary>
+                <p class="help">This is one list for every book: tick a pattern here once and each book with hints switched on uses it, on every device. When a new lesson has been taught, tick it here and nothing needs changing book by book.</p>
+                <p class="help">Only words made entirely of ticked patterns get hints; any other word is said straight away, as are names and red words. Ticking a heading ticks everything under it. ▶ plays a pattern's sound.</p>
+                <p id="hint-voices" class="help" hidden><span class="btn hint-hear person" aria-hidden="true">▶</span> a person's recording &nbsp; <span class="btn hint-hear standin" aria-hidden="true">▶</span> a computer-made stand-in</p>
+                <div id="hint-patterns" class="hint-patterns"></div>
+              </details>
+              <p id="hint-note" class="help" hidden></p>
+            </div>
+          </fieldset>
+        </div>
+        <button id="edit-words" type="button" class="btn edit-words" hidden>✏️ Fix words (press and hold)</button>
+        <button id="delete-page" type="button" class="btn danger edit-words">🗑️ Delete this page (press and hold)</button>
+        <p class="help">Tap a word to hear it. Press and hold to hear the whole sentence (or speech bubble).</p>
+      </div>
+
+      <p id="no-speech" class="warn" hidden>This browser can't speak text. Try Safari or Chrome.</p>
+
+      <article id="text-reader" class="text-reader" hidden></article>
+
+      <div id="page-reader" class="page-reader" hidden>
+        <div id="page-stage" class="page-stage">
+          <div id="page-frame" class="page-frame">
+            <img id="page-img" alt="" />
+            <div id="page-words" class="page-words"></div>
+          </div>
+        </div>
+        <nav class="page-nav">
+          <button id="prev-page" type="button" class="btn big" aria-label="Previous page">‹</button>
+          <button id="page-num" type="button" class="page-num" title="Go to a page"></button>
+          <button id="zoom-page" type="button" class="btn big" aria-label="Zoom in" aria-pressed="false" title="Zoom in (or pinch, or double-tap the page)">🔍</button>
+          <button id="next-page" type="button" class="btn big" aria-label="Next page">›</button>
+        </nav>
+        <div class="snap-more"><label id="snap-more" class="btn primary" for="snap-input" hidden>Snap the next page</label></div>
+        <button id="unzoom-page" type="button" class="btn primary unzoom">Whole page</button>
+        <form id="goto-page" class="goto-page">
+          <label>Go to page <input id="goto-num" type="number" inputmode="numeric" min="1" step="1" enterkeyhint="go" /></label>
+          <span id="goto-of"></span>
+          <button type="submit" class="btn primary">Go</button>
+        </form>
+        <label class="check boxes-toggle"><input id="show-boxes" type="checkbox" /> Show word boxes</label>
+        <label id="arrows-only-row" class="check boxes-toggle"><input id="arrows-only" type="checkbox" /> Turn pages with arrows only (no swiping)</label>
+        <div id="page-check" class="page-check" hidden>
+          <span id="page-coverage"></span>
+          <button id="next-check" type="button" class="btn">Next page to check ›</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="trim-bar" class="edit-bar" hidden>
+      <span id="trim-text" class="edit-bar-text"></span>
+      <button id="trim-delete" type="button" class="btn danger" disabled>Delete</button>
+      <button id="trim-cancel" type="button" class="btn">Cancel</button>
+    </div>
+
+    <dialog id="narrator-dialog" class="narrator-dialog">
+      <form method="dialog" class="nd">
+        <h2>Narrator audio: <span id="nd-title"></span></h2>
+        <p id="nd-current" class="help"></p>
+        <div id="nd-add">
+          <p>Pick the audiobook: one file, several, a .zip, or a whole folder. It must be DRM-free (MP3, M4A/M4B); Audible files can't be used.</p>
+          <div class="nd-pickers">
+            <label class="btn">Choose file(s)<input id="nd-files" type="file" multiple accept="audio/*,.mp3,.m4a,.m4b,.aac,.wav,.flac,.ogg,.zip" hidden /></label>
+            <label id="nd-folder-btn" class="btn">Choose folder<input id="nd-folder" type="file" webkitdirectory multiple hidden /></label>
+          </div>
+          <p id="nd-drop" class="nd-drop">…or drop the audiobook's folder here</p>
+          <p id="nd-error" class="warn" hidden></p>
+          <ol id="nd-list" class="nd-list"></ol>
+          <fieldset class="nd-match">
+            <legend>Does this book's text match the audiobook?</legend>
+            <label class="check"><input type="radio" name="nd-match" value="story" /> Yes, it's the same book: words play as read on the page</label>
+            <label class="check"><input type="radio" name="nd-match" value="words" /> No (e.g. a graphic novel): word clips only</label>
+            <label class="check"><input type="radio" name="nd-match" value="auto" checked /> Not sure: let the narrator tool decide</label>
+          </fieldset>
+          <progress id="nd-progress" max="1" value="0" hidden></progress>
+          <p id="nd-status" class="help"></p>
+        </div>
+        <div class="nd-buttons">
+          <button id="nd-redo" type="button" class="btn" hidden title="After fixing words: line the same audiobook up with the book's text again">Redo with the book's current text</button>
+          <button id="nd-remove" type="button" class="btn danger" hidden>Remove narrator audio</button>
+          <button id="nd-retry" type="button" class="btn primary" hidden>Try again</button>
+          <button id="nd-cancel-job" type="button" class="btn" hidden>Cancel</button>
+          <button value="close" class="btn">Close</button>
+          <button id="nd-start" type="button" class="btn primary" disabled>Upload and start</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="busy" class="busy" hidden><div class="busy-card"><div class="spinner"></div><p id="busy-text">Reading the page…</p></div></div>
+
+    <script type="module" src="/src/reader.ts"></script>
+  </body>
+</html>

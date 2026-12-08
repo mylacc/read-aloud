@@ -1,0 +1,7 @@
+# Python 3.13 venv, e.g. ~/.venvs/narrator (see README.md)
+whisperx==3.8.6
+librosa==1.0.0
+soundfile
+scipy
+numpy
+mlx-whisper

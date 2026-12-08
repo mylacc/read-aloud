@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Read Aloud — Book Maker</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6f5e'/%3E%3Cpath d='M9 8h10l4 4v12H9z' fill='%23fff'/%3E%3Cpath d='M12 15h8M12 18h8M12 21h5' stroke='%232f6f5e' stroke-width='1.6'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="top-row"><h1>Read Aloud</h1><a class="lib-link" href="./reader.html">My books ›</a></div>
+      <p class="sub">DRM-free EPUBs, book photos, or page images in. Tap-to-read books and clean text out. OCR runs privately in your browser.</p>
+    </header>
+
+    <main class="layout">
+      <section class="panel input-panel">
+        <label id="drop" class="drop" for="file-input">
+          <input id="file-input" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.zip,.epub,image/png,image/jpeg,image/webp,application/zip,application/epub+zip" />
+          <strong>Drop files here</strong>
+          <span>or click to choose · PNG, JPG, WEBP, ZIP of page images, DRM-free EPUB</span>
+        </label>
+
+        <div id="queue" class="queue" hidden>
+          <div class="queue-head">
+            <span id="queue-summary"></span>
+            <button id="clear-btn" type="button" class="link">Clear</button>
+          </div>
+          <ol id="queue-list"></ol>
+        </div>
+
+        <details class="opts" open>
+          <summary>OCR</summary>
+          <label class="check"><input id="opt-comic" type="checkbox" /> Graphic novel / comic pages (finds text in speech bubbles)</label>
+          <div class="row">
+            <label for="workers">Parallel workers</label>
+            <input id="workers" type="number" min="1" max="8" value="4" />
+          </div>
+          <fieldset class="langs">
+            <legend>Languages</legend>
+            <div id="langs"></div>
+          </fieldset>
+        </details>
+
+        <details class="opts">
+          <summary>Cleanup</summary>
+          <label class="check"><input id="opt-join" type="checkbox" checked /> Join lines into paragraphs</label>
+          <label class="check"><input id="opt-hyphen" type="checkbox" checked /> Re-join words hyphenated at line ends</label>
+          <label class="check"><input id="opt-pagenum" type="checkbox" checked /> Drop page numbers, running heads and "Location x of y" lines</label>
+        </details>
+
+        <details class="opts">
+          <summary>EPUB</summary>
+          <label class="check"><input type="radio" name="epub-mode" value="structured" checked /> Structured: chapters, headings, clean paragraphs</label>
+          <label class="check"><input type="radio" name="epub-mode" value="raw" /> Raw: every text node in reading order, unfiltered</label>
+        </details>
+
+        <details class="opts">
+          <summary>Quality mode <span id="quality-badge" class="badge">off</span></summary>
+          <p class="note">Sends only pages that Tesseract reads with low confidence to Claude for a second pass, using your own Anthropic API key. Everything else stays in the browser.</p>
+          <label class="check"><input id="q-enabled" type="checkbox" /> Use Quality mode for this extraction</label>
+          <div class="row">
+            <label for="q-key">API key</label>
+            <input id="q-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
+          </div>
+          <label class="check"><input id="q-remember" type="checkbox" /> Remember key in this browser</label>
+          <div class="row">
+            <label for="q-model">Model</label>
+            <input id="q-model" type="text" value="claude-opus-5-5" />
+          </div>
+          <div class="row">
+            <label for="q-threshold">Confidence below</label>
+            <input id="q-threshold" type="number" min="0" max="100" value="80" />
+          </div>
+        </details>
+
+        <div class="actions">
+          <button id="extract-btn" type="button" class="primary" disabled>Extract text</button>
+          <button id="cancel-btn" type="button" hidden>Cancel</button>
+        </div>
+        <div id="progress" class="progress" hidden>
+          <div class="bar"><div id="bar-fill"></div></div>
+          <p id="status" role="status"></p>
+        </div>
+        <p id="error" class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="panel output-panel">
+        <div class="out-head">
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" class="tab active" data-tab="text" aria-selected="true">Text</button>
+            <button type="button" role="tab" class="tab" data-tab="pages" aria-selected="false">Pages</button>
+          </div>
+          <div id="stats" class="stats"></div>
+        </div>
+        <textarea id="output" spellcheck="false" placeholder="Extracted text appears here. You can edit it before copying or downloading."></textarea>
+        <div id="pages" class="pages" hidden></div>
+        <div class="out-actions">
+          <button id="copy-btn" type="button" class="primary" disabled>Copy all</button>
+          <button id="download-btn" type="button" disabled>Download .txt</button>
+          <button id="download-epub-btn" type="button" disabled title="An ebook for Apple Books, Kobo, Kindle (Send to Kindle) and other readers">Download .epub</button>
+          <span class="spacer"></span>
+          <button id="read-pages-btn" type="button" class="read" hidden title="Tap words on the page images to hear them">Read aloud: pages</button>
+          <button id="read-text-btn" type="button" class="read" disabled title="Tap words in the text to hear them">Read aloud: text</button>
+          <span id="copied" class="copied" hidden>Copied</span>
+        </div>
+        <div id="save-progress" class="progress" hidden>
+          <div class="bar"><div id="save-bar-fill"></div></div>
+          <p id="save-status" role="status"></p>
+        </div>
+        <p id="save-error" class="error" role="alert" hidden></p>
+      </section>
+    </main>
+    <footer class="foot">For ebooks you own or have permission to access. Personal use only.</footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

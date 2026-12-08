@@ -1,0 +1,35 @@
+{
+  "name": "read-aloud",
+  "version": "1.0.0",
+  "description": "Self-hosted tap-to-read ebook and graphic novel reader with Orton-Gillingham sound-it-out hints, Snap-a-Page OCR, Word Practice, and optional narrator audio.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:lan": "vite --host",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "test:server": "python3 -m unittest server/test_server.py",
+    "test:narrator": "python3 -m unittest tools/narrator/test_regressions.py",
+    "deploy": "npm run build && $(command -v /opt/homebrew/bin/python3 || command -v python3) deploy/sync_to_server.py"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.133.0",
+    "@fontsource/atkinson-hyperlegible": "^5.3.0",
+    "@fontsource/opendyslexic": "^5.3.0",
+    "jszip": "^3.10.2",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "cmu-pronouncing-dictionary": "^3.0.0",
+    "jsdom": "^30.1.2",
+    "playwright-core": "^1.63.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.4",
+    "wordlist-english": "^1.2.1"
+  }
+}

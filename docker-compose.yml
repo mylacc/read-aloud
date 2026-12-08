@@ -1,0 +1,11 @@
+services:
+  read-aloud:
+    build: .
+    container_name: read-aloud
+    ports:
+      - "8097:8097"
+    volumes:
+      - ./data:/data
+    environment:
+      EBOOKS_APP_NAME: read-aloud
+    restart: unless-stopped
