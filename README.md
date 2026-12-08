@@ -46,6 +46,7 @@ Then open:
 - **Reader:** `http://localhost:8097/reader.html`
 - **Book Maker (EPUB / page images → text or read-aloud):** `http://localhost:8097/`
 - **Word Practice:** `http://localhost:8097/practice.html`
+- **Sound-It-Out Tester (Grown-ups):** `http://localhost:8097/sounds.html`
 - **Reading Report (Grown-ups):** `http://localhost:8097/review.html`
 - **Health check:** `http://localhost:8097/healthz`
 
@@ -79,7 +80,7 @@ npm run dev
 
 ### Custom Phonogram Recordings
 
-The app ships with synthesized phonogram audio in `public/phonograms/`. To record your own voice for sound-it-out hints, see `tools/phonics/clips.py` and drop the resulting `index.json` and `sounds.wav` into `data/phonograms/`.
+The app ships with synthesized phonogram audio in `public/phonograms/` generated with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT). You can audition all 47 sounds inside 21 common words on `/sounds.html`, regenerate the stand-in pack with `uv run --with piper-tts --with numpy python tools/phonics/clips.py synth`, or record your own voice using `tools/phonics/clips.py` and drop `index.json` and `sounds.wav` into `data/phonograms/`.
 
 ### Narrator Audio Worker
 
@@ -104,4 +105,5 @@ npm run test:narrator   # optional; requires numpy
 - Only use with books and audiobooks you own or have permission to access. DRM-protected EPUBs are rejected.
 - Pronunciation dictionary derived from the CMU Pronouncing Dictionary ([public/pron-COPYRIGHT.txt](public/pron-COPYRIGHT.txt)).
 - English word list derived from SCOWL ([public/words-COPYRIGHT.txt](public/words-COPYRIGHT.txt)).
+- Built-in phonogram sound pack synthesized with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT License).
 - Bundled fonts: OpenDyslexic and Atkinson Hyperlegible via Fontsource.

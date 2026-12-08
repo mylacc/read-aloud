@@ -9,7 +9,7 @@ one starts.
   clips.py script               print the list to read aloud when recording
   clips.py split <recording>    cut one recording of that list into a pack
   clips.py files <folder>       make a pack from one audio file per sound
-  clips.py synth                make the stand-in pack with this Mac's voice
+  clips.py synth                make the stand-in pack (Piper neural voice, or --engine apple on macOS)
 
 `split` is the real thing: a person (ideally whoever teaches the reader) says
 each sound once, in the order `script` prints, leaving a second of quiet between
@@ -24,10 +24,11 @@ pack, so a set that covers only some sounds can still be used. The pack's index
 lists which sounds are fill-ins, and --credit records whose recordings they are.
 --first is for files that say the sound, pause, and then an example word.
 
-`synth` makes public/phonograms, the stand-in pack built into the app: the Mac's
-voice saying each sound from its exact IPA, so it is the same on every device.
-Stops (b, d, g...) come out with a little "uh" after them. Needs macOS with the
-Swift compiler (Command Line Tools) and ffmpeg.
+`synth` makes public/phonograms, the stand-in pack built into the app: by default
+it uses Piper TTS (`en_US-lessac-high`, MIT license) from exact IPA so it sounds
+natural and reproduces on macOS or Linux (`uv run --with piper-tts --with numpy
+python tools/phonics/clips.py synth`). Pass `--engine apple` for the legacy macOS
+AVSpeechSynthesizer voice (needs Command Line Tools and ffmpeg).
 """
 
 from __future__ import annotations
@@ -279,9 +280,144 @@ def cmd_files(args: argparse.Namespace) -> None:
 
 
 SYNTH_VOICE = "com.apple.voice.compact.en-US.Samantha"
+PIPER_MODEL_NAME = "en_US-lessac-high"
+PIPER_MODEL_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/high/en_US-lessac-high.onnx"
+PIPER_CREDIT = "Piper TTS (en_US-lessac-high, MIT)"
+
+
+def _low_freq_env(x: np.ndarray, win_s: float = 0.01) -> np.ndarray:
+    """Rough low-frequency energy via an 11-sample moving average (~<1 kHz at 22050 Hz)."""
+    kernel = np.ones(11, dtype=np.float32) / 11.0
+    return envelope(np.convolve(x, kernel, mode="same"), win_s=win_s)
+
+
+def _download_piper_model(cache_dir: Path) -> Path:
+    import urllib.request
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    onnx = cache_dir / f"{PIPER_MODEL_NAME}.onnx"
+    cfg = cache_dir / f"{PIPER_MODEL_NAME}.onnx.json"
+    for dst, url in ((onnx, PIPER_MODEL_URL), (cfg, PIPER_MODEL_URL + ".json")):
+        if not dst.is_file():
+            print(f"Downloading {dst.name}…", flush=True)
+            urllib.request.urlretrieve(url, dst)
+    return onnx
+
+
+def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
+    try:
+        from piper import PiperVoice, SynthesisConfig
+    except ImportError as exc:
+        raise SystemExit(
+            "piper-tts is required for --engine piper.\n"
+            "Run: uv run --with piper-tts --with numpy python tools/phonics/clips.py synth"
+        ) from exc
+
+    onnx = model_path if model_path else _download_piper_model(Path.home() / ".cache" / "read-aloud-piper")
+    voice = PiperVoice.load(str(onnx))
+
+    def synth_ipa(ipa: str, length_scale: float = 1.15, noise_scale: float = 0.35, noise_w: float = 0.0) -> np.ndarray:
+        np.random.seed(42)
+        cfg = SynthesisConfig(length_scale=length_scale, noise_scale=noise_scale, noise_w_scale=noise_w)
+        ids = voice.phonemes_to_ids(list(ipa))
+        return np.asarray(voice.phoneme_ids_to_audio(ids, cfg), dtype=np.float32)
+
+    def tail_continuant(ph: str, reps: int = 3, target_s: float = 0.25, unvoiced: bool = False, length_scale: float = 1.4) -> np.ndarray:
+        """Synthesize schwa + lengthened consonant and slice out the pure steady-state consonant tail."""
+        x = synth_ipa("ə" + (ph + "ː") * reps, length_scale=length_scale)
+        env = envelope(x, win_s=0.01)
+        win = int(RATE * 0.01)
+        if unvoiced:
+            lf = _low_freq_env(x, win_s=0.01)
+            peak_i = int(lf.argmax())
+            min_start = peak_i
+            while min_start < len(lf) and lf[min_start] > 0.05 * float(lf[peak_i]):
+                min_start += 1
+            min_start = min(len(env) - 5, min_start + 3)
+        else:
+            nz = np.where(env > 0.05 * float(env.max()))[0]
+            first = int(nz[0]) if len(nz) else 0
+            last = int(nz[-1]) if len(nz) else len(env) - 1
+            min_start = first + max(18, int(0.42 * (last - first)))
+        tail = env[min_start:]
+        if not len(tail) or float(tail.max()) <= 0:
+            return x[min_start * win :]
+        active = np.where(tail > 0.15 * float(tail.max()))[0]
+        if not len(active):
+            end_i = len(env)
+            start_i = max(min_start, end_i - int(target_s / 0.01))
+        else:
+            end_i = min_start + int(active[-1]) + 1
+            start_i = max(min_start + int(active[0]), end_i - int(target_s / 0.01))
+            if end_i - start_i < 16 and end_i - min_start >= 16:
+                start_i = max(min_start, end_i - 22)
+        return x[start_i * win : end_i * win]
+
+    def synth_light_l() -> np.ndarray:
+        """Bright initial alveolar 'lll' (avoids dark post-vocalic 'ool')."""
+        x = synth_ipa("lːlːlːiː", length_scale=1.35)
+        env = envelope(x, win_s=0.01)
+        win = int(RATE * 0.01)
+        peak_i = int(env.argmax())
+        nz = np.where(env > 0.08 * float(env[peak_i]))[0]
+        start_i = int(nz[0]) + 1 if len(nz) else 0
+        end_i = min(start_i + 24, max(start_i + 16, peak_i - 6))
+        return x[start_i * win : end_i * win]
+
+    def synth_carrier_tail(carrier: str, past_peak_frames: int, threshold: float) -> np.ndarray:
+        x = synth_ipa(carrier, length_scale=1.45)
+        env = envelope(x, win_s=0.01)
+        win = int(RATE * 0.01)
+        peak_i = int(env[: len(env) // 2 + 5].argmax())
+        min_start = peak_i + past_peak_frames
+        tail = env[min_start:]
+        tpeak = float(tail.max()) if len(tail) else 0.0
+        active = np.where(tail > threshold * tpeak)[0] if tpeak > 0 else np.array([])
+        if len(active):
+            end_i = min_start + int(active[-1]) + 1
+            start_i = max(min_start + int(active[0]), end_i - 26)
+        else:
+            start_i = min_start
+            end_i = min(len(env), min_start + 24)
+        return x[start_i * win : end_i * win]
+
+    ipa_map = {"ɝː": "ɜːɹ", "ɑɹ": "ɑːɹ", "ɔɹ": "ɔːɹ", "ɛɹ": "ɛɹ", "ɪɹ": "ɪɹ"}
+    clips: dict[str, np.ndarray] = {}
+    for sid, _, _, ipa, how in SOUNDS:
+        if sid == "l":
+            clips[sid] = synth_light_l()
+        elif sid == "zh":
+            clips[sid] = synth_carrier_tail("mɛʒːʒːʒːʒː", 12, 0.15)
+        elif sid == "dh":
+            clips[sid] = synth_carrier_tail("bɹiːðːðːðːðː", 14, 0.12)
+        elif sid in ("f", "s", "sh", "th"):
+            clips[sid] = tail_continuant(ipa, reps=3, target_s=0.26, unvoiced=True, length_scale=1.45)
+        elif sid in ("v", "z", "m", "n", "ng", "r"):
+            clips[sid] = tail_continuant(ipa, reps=3, target_s=0.25, unvoiced=False, length_scale=1.4)
+        elif sid == "ks":
+            x = synth_ipa("əksː", length_scale=1.2)
+            lf = _low_freq_env(x, win_s=0.01)
+            win = int(RATE * 0.01)
+            peak_i = int(lf.argmax())
+            i = peak_i
+            while i < len(lf) and lf[i] > 0.06 * float(lf[peak_i]):
+                i += 1
+            clips[sid] = trim(x[i * win :], floor=0.04)[: int(RATE * 0.28)]
+        elif isinstance(how, int):
+            clips[sid] = trim(synth_ipa(ipa, length_scale=1.05))[: int(RATE * (how + 30) / 1000.0)]
+        elif sid == "ee":
+            clips[sid] = trim(synth_ipa("iːiː", length_scale=1.45))[: int(RATE * 0.28)]
+        else:
+            clips[sid] = trim(synth_ipa(ipa_map.get(ipa, ipa), length_scale=1.15))
+    return clips
 
 
 def cmd_synth(args: argparse.Namespace) -> None:
+    out = Path(args.out) if args.out else REPO / "public" / "phonograms"
+    if args.engine == "piper":
+        clips = _synth_piper(Path(args.model) if args.model else None)
+        write_pack(clips, out, "synthetic", {"credit": PIPER_CREDIT})
+        return
     here = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -292,14 +428,14 @@ def cmd_synth(args: argparse.Namespace) -> None:
             ph = ipa + "ːː" if how == "hold" else ipa
             jobs += f'{i}\t<speak><phoneme alphabet="ipa" ph="{ph}">{word}</phoneme></speak>\n'
         subprocess.run([str(work / "synth"), args.voice, str(work)], input=jobs.encode(), check=True, timeout=300)
-        clips: dict[str, np.ndarray] = {}
+        clips = {}
         for i, _, _, _, how in SOUNDS:
             x = trim(decode(work / f"{i}.caf"))
             if isinstance(how, int):
                 # Said with "uh" after it: keep the consonant and only the start of the vowel.
                 x = x[: int(RATE * how / 1000)]
             clips[i] = x
-        write_pack(clips, Path(args.out) if args.out else REPO / "public" / "phonograms", "synthetic")
+        write_pack(clips, out, "synthetic")
 
 
 def main() -> None:
@@ -325,7 +461,9 @@ def main() -> None:
     sp.set_defaults(fn=cmd_split)
     sy = sub.add_parser("synth")
     sy.add_argument("--out", help="pack folder (default: public/phonograms)")
-    sy.add_argument("--voice", default=SYNTH_VOICE)
+    sy.add_argument("--engine", choices=["piper", "apple"], default="piper", help="voice engine (default: piper)")
+    sy.add_argument("--model", help="path to a local Piper .onnx voice model (downloads en_US-lessac-high if omitted)")
+    sy.add_argument("--voice", default=SYNTH_VOICE, help="macOS voice id when --engine apple")
     sy.set_defaults(fn=cmd_synth)
     args = ap.parse_args()
     args.fn(args)

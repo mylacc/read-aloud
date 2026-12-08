@@ -26,6 +26,7 @@ export default defineConfig({
         reader: "reader.html",
         review: "review.html",
         practice: "practice.html",
+        sounds: "sounds.html",
       },
     },
   },
