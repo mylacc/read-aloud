@@ -441,7 +441,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         "oe": ("ˈoʊ", 1.2, 0.34),
         "yoo": ("jˈuː", 1.2, 0.34),
         "oo": ("ˈuː", 1.25, 0.32),
-        "uu": ("ˈʊ", 1.2, 0.28),
+        "uu": ("ˈʊ", 1.15, 0.19),
         "aw": ("ˈɔː", 1.2, 0.32),
         "ow": ("ˈaʊ", 1.2, 0.34),
         "oy": ("ˈɔɪ", 1.2, 0.36),
@@ -466,22 +466,23 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "ch":
             clips[sid] = cut_unvoiced_onset("tʃˈə", 105, 145, ls=1.1)
         elif sid == "ks":
-            x = synth_ipa("ˈɑːksːː", length_scale=1.5)
-            lf = _low_freq_env(x)
-            win = int(RATE * 0.01)
-            p = int(lf.argmax())
-            i = p
-            while i < len(lf) and lf[i] > 0.04 * float(lf[p]):
-                i += 1
-            clips[sid] = trim(_highpass(x[(i + 1) * win :], 450.0), floor=0.05)[: int(RATE * 0.24)]
+            k_part = fade(loud(cut_final_stop("ˈɪk", hp_hz=450.0, max_ms=100, ls=1.2)))
+            s_part = fade(loud(zcr_fricative("ˈɑːsːː", zcr_min=0.38, target_ms=190)))
+            clips[sid] = np.concatenate([k_part, np.zeros(int(RATE * 0.015), dtype=np.float32), s_part])
         elif sid == "kw":
-            clips[sid] = trim(synth_ipa("kwə", 1.05))[: int(RATE * 0.16)]
-        elif sid in ("b", "d", "g"):
+            k_part = fade(loud(cut_final_stop("ˈɪk", hp_hz=450.0, max_ms=100, ls=1.2)))
+            w_part = fade(loud(trim(synth_ipa("wˈʊ", 1.35))[: int(RATE * 0.19)]))
+            clips[sid] = np.concatenate([k_part, np.zeros(int(RATE * 0.01), dtype=np.float32), w_part])
+        elif sid in ("b", "d"):
             clips[sid] = trim(synth_ipa(ipa, 1.0))[: int(RATE * 0.11)]
+        elif sid == "g":
+            clips[sid] = trim(synth_ipa("ɡˈʌ", 1.15))[: int(RATE * 0.12)]
         elif sid == "j":
             clips[sid] = trim(synth_ipa("dʒə", 1.0))[: int(RATE * 0.15)]
-        elif sid in ("w", "y"):
-            clips[sid] = trim(synth_ipa(ipa, 1.0))[: int(RATE * 0.14)]
+        elif sid == "w":
+            clips[sid] = trim(synth_ipa("wˈʊ", 1.35))[: int(RATE * 0.19)]
+        elif sid == "y":
+            clips[sid] = trim(synth_ipa("jˈɪ", 1.35))[: int(RATE * 0.18)]
         elif sid == "f":
             clips[sid] = zcr_fricative("ˈɑːfːː", zcr_min=0.24, target_ms=280)
         elif sid == "s":
@@ -498,11 +499,15 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             clips[sid] = cut_voiced_tail("ˈɑːnːnːnːnː", past_peak_ms=170, drop_end_ms=130, max_s=0.26, thresh=0.12, ls=1.6)
         elif sid == "ng":
             clips[sid] = cut_voiced_tail("sˈɪŋːŋɡ", past_peak_ms=110, drop_end_ms=20, max_s=0.26, thresh=0.12, ls=1.5)
+        elif sid == "v":
+            clips[sid] = cut_voiced_tail("ˈɪvːvːvːvː", past_peak_ms=130, drop_end_ms=190, max_s=0.26, thresh=0.12, ls=1.8)
+        elif sid == "z":
+            clips[sid] = cut_voiced_tail("ˈɪzzzz", past_peak_ms=160, drop_end_ms=40, max_s=0.24, thresh=0.12, ls=2.0)
         elif sid == "dh":
-            clips[sid] = cut_voiced_tail("bɹˈiːðːðːðːðː", past_peak_ms=150, max_s=0.24, thresh=0.12)
+            clips[sid] = cut_voiced_tail("ˈɪðððð", past_peak_ms=170, drop_end_ms=40, max_s=0.22, thresh=0.10, ls=2.0)
         elif sid == "zh":
-            clips[sid] = cut_voiced_tail("mˈɛʒːʒːʒːʒː", past_peak_ms=130, max_s=0.25, thresh=0.14)
-        elif sid in ("v", "z", "r"):
+            clips[sid] = cut_voiced_tail("mˈɛʒʒʒʒ", past_peak_ms=260, drop_end_ms=40, max_s=0.23, thresh=0.12, ls=2.0)
+        elif sid == "r":
             clips[sid] = cut_voiced_tail("ˈɑː" + (ipa + "ː") * 3, past_peak_ms=170, max_s=0.24, thresh=0.14)
         else:
             v_ipa, ls, max_s = vowel_ipa[sid]
