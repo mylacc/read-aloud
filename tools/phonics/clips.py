@@ -301,6 +301,76 @@ def _highpass(x: np.ndarray, cutoff_hz: float) -> np.ndarray:
     return np.fft.irfft(np.fft.rfft(x) * gain, n=len(x)).astype(np.float32)
 
 
+
+def _frame_stats(x: np.ndarray) -> np.ndarray:
+    """Per 10 ms: loudness (RMS), zero-crossing rate, share of energy under 600 Hz, spectral centre."""
+    win = int(RATE * 0.01)
+    fq = np.fft.rfftfreq(2 * win, 1 / RATE)
+    rows = []
+    for i in range(len(x) // win - 1):
+        f = x[i * win : (i + 1) * win]
+        sp = np.abs(np.fft.rfft(x[i * win : (i + 2) * win] * np.hanning(2 * win))) ** 2
+        rows.append((float(np.sqrt((f**2).mean())), float(((f[:-1] * f[1:]) < 0).mean()),
+                     float(sp[fq < 600].sum() / max(sp.sum(), 1e-12)), float((sp * fq).sum() / max(sp.sum(), 1e-12))))
+    return np.array(rows) if rows else np.zeros((0, 4))
+
+
+def _longest_run(mask: np.ndarray) -> tuple[int, int]:
+    best, a = (0, 0), None
+    for i, v in enumerate(list(mask) + [False]):
+        if v and a is None:
+            a = i
+        if not v and a is not None:
+            best = max(best, (a, i), key=lambda r: r[1] - r[0])
+            a = None
+    return best
+
+
+def _hiss_run(x: np.ndarray, zcr_min: float) -> np.ndarray:
+    """The longest stretch of unvoiced hiss in a word, judged against the hiss itself (a word-final f is ~2% of the vowel)."""
+    st = _frame_stats(x)
+    if not len(st):
+        return x[:0]
+    cand = (st[:, 1] >= zcr_min) & (st[:, 2] <= 0.2) & (st[:, 0] > 0.002 * st[:, 0].max())
+    if not cand.any():
+        return x[:0]
+    a, b = _longest_run(cand & (st[:, 0] > 0.2 * st[cand, 0].max()))
+    win = int(RATE * 0.01)
+    return x[a * win : b * win]
+
+
+def _shaped_noise(takes: list[np.ndarray], length_s: float, seed: int) -> np.ndarray:
+    """Random noise with the average spectrum of Piper's own hiss takes.
+
+    Piper's vocoder builds audio in 256-sample frames and repeats them in a held fricative, which
+    puts an 86 Hz buzz under the hiss (a "robotic" f and th). Noise with the same tone has no frames
+    to repeat: it keeps Piper's colour and loses the buzz. A slow 3-6 Hz wobble and a soft rise and
+    fall make it breathe like a person holding the sound."""
+    n = 2048
+    power = np.zeros(n // 2 + 1)
+    for r in takes:
+        for i in range(0, len(r) - n, n // 4):
+            power += np.abs(np.fft.rfft(r[i : i + n] * np.hanning(n))) ** 2
+    mag = np.convolve(np.sqrt(power), np.ones(9) / 9, "same")
+    total = int(RATE * length_s) + n
+    shape = np.interp(np.fft.rfftfreq(total, 1 / RATE), np.fft.rfftfreq(n, 1 / RATE), mag)
+    y = np.fft.irfft(np.fft.rfft(np.random.default_rng(seed).standard_normal(total)) * shape, n=total)
+    y = y[n // 2 : n // 2 + int(RATE * length_s)]
+    t = np.arange(len(y)) / RATE
+    y = y * (1 + 0.10 * np.sin(2 * np.pi * 3.7 * t + 0.4) + 0.05 * np.sin(2 * np.pi * 6.1 * t))
+    return _rise_fall(y.astype(np.float32), 0.04, 0.10)
+
+
+def _rise_fall(x: np.ndarray, rise_s: float, fall_s: float) -> np.ndarray:
+    e = np.ones(len(x))
+    a, b = min(len(x) // 2, int(RATE * rise_s)), min(len(x) // 2, int(RATE * fall_s))
+    if a:
+        e[:a] = np.sin(np.linspace(0, np.pi / 2, a)) ** 2
+    if b:
+        e[-b:] = np.cos(np.linspace(0, np.pi / 2, b)) ** 2
+    return (x * e).astype(np.float32)
+
+
 def _download_piper_model(cache_dir: Path) -> Path:
     import urllib.request
 
@@ -449,6 +519,42 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         dip = p + int(post[: min(len(post), 25)].argmin())
         return trim(x[dip * win :], floor=0.05)[: int(RATE * 0.16)]
 
+    def smooth_fricative(carriers: list[str], zcr_min: float, length_s: float, seed: int) -> np.ndarray:
+        """A held fricative (f, th) as noise shaped like Piper's hiss in real words (see _shaped_noise)."""
+        takes = []
+        for _ in range(12):
+            for c in carriers:
+                r = _hiss_run(synth_ipa(c, length_scale=1.35, noise_scale=0.667, noise_w=0.8), zcr_min)
+                if len(r) > RATE * 0.06:
+                    takes.append(r)
+        return _shaped_noise(takes, length_s, seed)
+
+    def ng_soft_g(after_ms: int = 15) -> np.ndarray:
+        """ng from "finger?": the question's tune holds the nasal level (a word-final ng in "sing" sags
+        ~40% in pitch, and Piper drops a final g), and the same take carries a real g burst after it.
+        Keep the nasal (up to 210 ms), its g closure and burst, and `after_ms` past the burst."""
+        win = int(RATE * 0.01)
+        best = None
+        for _ in range(8):
+            x = synth_ipa("fˈɪŋɡɚ?", length_scale=2.5, noise_scale=0.4)
+            st = _frame_stats(x)
+            if not len(st):
+                continue
+            na, nb = _longest_run((st[:, 2] > 0.95) & (st[:, 3] < 700) & (st[:, 0] > 0.2 * st[:, 0].max()))
+            if nb - na < 8:
+                continue
+            level = float(st[na:nb, 0].mean())
+            voice = nb
+            while voice < len(st) - 1 and not (st[voice, 0] > 0.45 * level and st[voice, 2] > 0.5):
+                voice += 1
+            if best is None or nb - na > best[2] - best[1]:
+                best = (x, na, nb, voice)
+        if best is None:
+            raise SystemExit("Piper gave no ng in 'finger?'")
+        x, na, nb, voice = best
+        a = max(na * win + int(RATE * 0.01), nb * win - int(RATE * 0.21))
+        return _rise_fall(x[a : voice * win + int(RATE * after_ms / 1000)], 0.02, 0.012)
+
     # Exact espeak-ng en-us IPA with primary stress ˈ on every stressed vowel (without ˈ, Piper reduces vowels).
     vowel_ipa: dict[str, tuple[str, float, float]] = {
         "a": ("ˈæ", 1.2, 0.28),
@@ -505,13 +611,13 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "y":
             clips[sid] = trim(synth_ipa("jˈɪ", 1.35))[: int(RATE * 0.18)]
         elif sid == "f":
-            clips[sid] = zcr_fricative("lˈiːf", zcr_min=0.22, max_ms=280, min_ms=230, ls=2.4, ns=0.65)
+            clips[sid] = smooth_fricative(["ˈɔːf", "lˈiːf", "ˈʌf", "fˈæn"], zcr_min=0.18, length_s=0.27, seed=1)
         elif sid == "s":
             clips[sid] = zcr_fricative("ˈɑːssss", zcr_min=0.36, max_ms=290, min_ms=220, ls=2.0)
         elif sid == "sh":
             clips[sid] = zcr_fricative("hˈʌʃ", zcr_min=0.30, max_ms=320, min_ms=250, ls=2.4, ns=0.65)
         elif sid == "th":
-            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.15, max_ms=240, min_ms=130, ls=2.2)
+            clips[sid] = smooth_fricative(["bˈæθ", "mˈæθ", "ˈɔːθ", "θˈɪn"], zcr_min=0.15, length_s=0.24, seed=2)
         elif sid == "l":
             clips[sid] = cut_voiced_tail("ˈɪlːlːlːlː", past_peak_ms=140, drop_end_ms=140, max_s=0.19, thresh=0.12, ls=1.8)
         elif sid == "m":
@@ -519,7 +625,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "n":
             clips[sid] = cut_voiced_tail("ˈɑːnːnːnːnː", past_peak_ms=170, drop_end_ms=130, max_s=0.26, thresh=0.12, ls=1.6)
         elif sid == "ng":
-            clips[sid] = cut_voiced_tail("sˈɪŋɡ", past_peak_ms=110, drop_end_ms=0, max_s=0.26, thresh=0.10, ls=1.5)
+            clips[sid] = ng_soft_g()
         elif sid == "v":
             clips[sid] = cut_voiced_tail("ˈɑːvːvːvː", past_peak_ms=170, max_s=0.24, thresh=0.14)
         elif sid == "z":
