@@ -329,7 +329,7 @@ describe("fixed bug reports (app logic)", () => {
         dropped++;
         throw new TypeError("Failed to fetch");
       }
-      if (url.includes("/pages/")) return new Response(new Blob(["img"]), { status: 200 });
+      if (url.includes("/pages/")) return new Response("img", { status: 200 });
       if (init?.method === "PUT") {
         put = JSON.parse(init.body as string);
         return ok({ ok: true });
