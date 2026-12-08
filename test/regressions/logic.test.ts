@@ -337,8 +337,12 @@ describe("fixed bug reports (app logic)", () => {
     });
     const book = { id: "b2", title: "Part 2", kind: "pages", where: "server", version: 3, pageRev: 1, pages } as unknown as Book;
     const before = Date.now();
-    const result = await rereadBook(book, async (images) => images.map(() => ({ bubbles: [], width: 10, height: 10, text: "", confidence: 90 }) as never));
-    vi.useRealTimers();
+    let result;
+    try {
+      result = await rereadBook(book, async (images) => images.map(() => ({ bubbles: [], width: 10, height: 10, text: "", confidence: 90 }) as never));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(dropped).toBe(2);
     expect(result.failed).toBe(0);
     // Saved even though no word changed, stamped with when it finished.

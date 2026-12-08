@@ -1,6 +1,8 @@
 services:
   read-aloud:
-    build: .
+    image: ghcr.io/mylacc/read-aloud:latest
+    # To build from local source instead of pulling the prebuilt image, comment out `image:` above and uncomment:
+    # build: .
     container_name: read-aloud
     ports:
       - "8097:8097"

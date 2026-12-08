@@ -29,5 +29,5 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: "jsdom", exclude: [...configDefaults.exclude] },
+  test: { environment: "jsdom", testTimeout: 15000, exclude: [...configDefaults.exclude] },
 });

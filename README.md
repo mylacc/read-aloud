@@ -1,8 +1,23 @@
 # Read Aloud
 
+[![CI](https://github.com/mylacc/read-aloud/actions/workflows/ci.yml/badge.svg)](https://github.com/mylacc/read-aloud/actions/workflows/ci.yml)
+[![Docker Image](https://github.com/mylacc/read-aloud/actions/workflows/docker.yml/badge.svg)](https://github.com/mylacc/read-aloud/actions/workflows/docker.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A self-hosted, privacy-first **tap-to-read** web app built for emerging and dyslexic readers.
 
 Tap any word to hear it aloud, tap again to hear it slowly, or press and hold to hear a full sentence or graphic novel speech bubble with word-by-word highlighting. Works with **DRM-free EPUBs**, **comic/graphic novel page images**, and **Snap a Page** photos from paper books or e-ink readers.
+
+## Screenshots
+
+### Tap-to-Read & Orton-Gillingham Sound-It-Out Hints
+![Reader showing an Orton-Gillingham syllable and vowel mark card on the built-in sample story](docs/screenshots/reader-hints.png)
+
+### Word Practice Companion
+![Word Practice flashcards generated from recently tapped words](docs/screenshots/word-practice.png)
+
+### Reading Report (Grown-ups)
+![Reading Report showing daily reading time, sessions, and tap rate](docs/screenshots/reading-report.png)
 
 ## Features
 
@@ -18,9 +33,13 @@ Tap any word to hear it aloud, tap again to hear it slowly, or press and hold to
 
 ## Quick Start (Docker Compose)
 
+Run the prebuilt multi-arch (`amd64` / `arm64`) container from GitHub Container Registry:
+
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
+
+*(To build from local source instead, switch `image:` to `build: .` in [docker-compose.yml](docker-compose.yml) and run `docker compose up -d --build`.)*
 
 Then open:
 
