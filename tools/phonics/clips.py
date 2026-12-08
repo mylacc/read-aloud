@@ -478,7 +478,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid in ("b", "d"):
             clips[sid] = trim(synth_ipa(ipa, 1.0))[: int(RATE * 0.11)]
         elif sid == "g":
-            clips[sid] = cut_final_g()
+            clips[sid] = trim(synth_ipa("ɡˈʌ", 1.15))[: int(RATE * 0.095)]
         elif sid == "j":
             clips[sid] = trim(synth_ipa("dʒə", 1.0))[: int(RATE * 0.15)]
         elif sid == "w":
@@ -502,7 +502,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "ng":
             clips[sid] = cut_voiced_tail("sˈɪŋɡ", past_peak_ms=110, drop_end_ms=0, max_s=0.26, thresh=0.10, ls=1.5)
         elif sid == "v":
-            clips[sid] = cut_voiced_tail("ˈɑːvvvvvv", past_peak_ms=180, drop_end_ms=20, max_s=0.24, thresh=0.10, ls=1.9)
+            clips[sid] = cut_voiced_tail("ˈɑːvːvːvː", past_peak_ms=170, max_s=0.24, thresh=0.14)
         elif sid == "z":
             clips[sid] = cut_voiced_tail("ˈɪzzzz", past_peak_ms=160, drop_end_ms=40, max_s=0.24, thresh=0.12, ls=2.0)
         elif sid == "dh":
