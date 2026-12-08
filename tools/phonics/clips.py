@@ -356,41 +356,32 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             i += 1
         return trim(_highpass(x[i * win :], hp_hz), floor=0.04)[: int(RATE * max_ms / 1000)]
 
-    def zcr_fricative(carrier: str, zcr_min: float, target_ms: int = 280, ls: float = 1.8) -> np.ndarray:
-        """Extract strictly the high-ZCR unvoiced fricative core (zero vowel before or after) and sustain cleanly."""
-        x = synth_ipa(carrier, length_scale=ls)
+    def zcr_fricative(carrier: str, zcr_min: float, max_ms: int = 300, ls: float = 2.0, ns: float = 0.6) -> np.ndarray:
+        """Extract the natural, unlooped high-ZCR unvoiced fricative span (zero metallic looping, zero trailing vowel)."""
+        x = synth_ipa(carrier, length_scale=ls, noise_scale=ns)
         win = int(RATE * 0.01)
         n = len(x) // win
         best_a = best_b = 0
         cur_a = -1
+        miss = 0
         for i in range(n):
             frame = x[i * win : (i + 1) * win]
             rms = float(np.sqrt((frame**2).mean()))
             zcr = float(((frame[:-1] * frame[1:]) < 0).mean())
-            if rms > 0.004 and zcr >= zcr_min:
+            if rms > 0.003 and zcr >= zcr_min:
                 if cur_a < 0:
                     cur_a = i
+                miss = 0
                 if (i + 1 - cur_a) > (best_b - best_a):
                     best_a, best_b = cur_a, i + 1
+            elif cur_a >= 0 and miss < 1 and rms > 0.002 and zcr >= zcr_min - 0.04:
+                miss += 1
             else:
                 cur_a = -1
+                miss = 0
         a = min(best_b - 2, best_a + 1)
         b = max(a + 4, best_b - 1)
-        core = x[a * win : b * win]
-        target_n = int(RATE * target_ms / 1000)
-        if len(core) >= target_n or len(core) < int(RATE * 0.03):
-            return core[:target_n]
-        xf = min(len(core) // 3, int(RATE * 0.03))
-        out = core.copy()
-        rev = core[::-1].copy()
-        toggle = True
-        while len(out) < target_n:
-            piece = rev if toggle else core
-            toggle = not toggle
-            w_out = 0.5 + 0.5 * np.cos(np.pi * np.arange(xf) / xf)
-            blend = out[-xf:] * w_out + piece[:xf] * (1.0 - w_out)
-            out = np.concatenate([out[:-xf], blend, piece[xf:]])
-        return out[:target_n]
+        return x[a * win : b * win][: int(RATE * max_ms / 1000)]
 
     def cut_voiced_tail(carrier: str, past_peak_ms: int = 140, drop_end_ms: int = 0, max_s: float = 0.25, thresh: float = 0.14, ls: float = 1.45) -> np.ndarray:
         """Synthesize carrier + lengthened voiced continuant; keep pure steady-state consonant (dropping any release vowel)."""
@@ -418,15 +409,26 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         return x[start_i * win : end_i * win]
 
     def synth_pure_h() -> np.ndarray:
-        x = trim(synth_ipa("hːhːhˈɑː", length_scale=2.0), floor=0.02)
+        """Natural warm breathing-out 'h' exhale before voicing starts."""
+        x = trim(synth_ipa("hhˈɑː", length_scale=2.0, noise_scale=0.6), floor=0.012)
         lf = _low_freq_env(x)
         win = int(RATE * 0.01)
         p = int(lf.argmax())
         i = p
-        while i > 0 and lf[i] > 0.025 * float(lf[p]):
+        while i > 0 and lf[i] > 0.035 * float(lf[p]):
             i -= 1
-        end = max(int(RATE * 0.13), (i - 2) * win)
-        return _highpass(x[: min(end, int(RATE * 0.18))], 350.0)
+        end = max(int(RATE * 0.12), i * win)
+        return x[: min(end, int(RATE * 0.17))]
+
+    def cut_final_g() -> np.ndarray:
+        """Crisp hard voiced 'g' release after vowel closure in 'ˈɪɡ'."""
+        x = synth_ipa("ˈɪɡ", length_scale=1.35, noise_scale=0.45)
+        env = envelope(x)
+        win = int(RATE * 0.01)
+        p = int(env[: len(env) // 2 + 4].argmax())
+        post = env[p:]
+        dip = p + int(post[: min(len(post), 25)].argmin())
+        return trim(x[dip * win :], floor=0.05)[: int(RATE * 0.16)]
 
     # Exact espeak-ng en-us IPA with primary stress ˈ on every stressed vowel (without ˈ, Piper reduces vowels).
     vowel_ipa: dict[str, tuple[str, float, float]] = {
@@ -467,7 +469,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             clips[sid] = cut_unvoiced_onset("tʃˈə", 105, 145, ls=1.1)
         elif sid == "ks":
             k_part = fade(loud(cut_final_stop("ˈɪk", hp_hz=450.0, max_ms=100, ls=1.2)))
-            s_part = fade(loud(zcr_fricative("ˈɑːsːː", zcr_min=0.38, target_ms=190)))
+            s_part = fade(loud(zcr_fricative("ˈɑːssss", zcr_min=0.36, max_ms=200, ls=2.0)))
             clips[sid] = np.concatenate([k_part, np.zeros(int(RATE * 0.015), dtype=np.float32), s_part])
         elif sid == "kw":
             k_part = fade(loud(cut_final_stop("ˈɪk", hp_hz=450.0, max_ms=100, ls=1.2)))
@@ -476,7 +478,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid in ("b", "d"):
             clips[sid] = trim(synth_ipa(ipa, 1.0))[: int(RATE * 0.11)]
         elif sid == "g":
-            clips[sid] = trim(synth_ipa("ɡˈʌ", 1.15))[: int(RATE * 0.12)]
+            clips[sid] = cut_final_g()
         elif sid == "j":
             clips[sid] = trim(synth_ipa("dʒə", 1.0))[: int(RATE * 0.15)]
         elif sid == "w":
@@ -484,13 +486,13 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "y":
             clips[sid] = trim(synth_ipa("jˈɪ", 1.35))[: int(RATE * 0.18)]
         elif sid == "f":
-            clips[sid] = zcr_fricative("ˈɑːfːː", zcr_min=0.24, target_ms=280)
+            clips[sid] = zcr_fricative("ˈɑːffff", zcr_min=0.22, max_ms=260, ls=2.1)
         elif sid == "s":
-            clips[sid] = zcr_fricative("ˈɑːsːː", zcr_min=0.38, target_ms=300)
+            clips[sid] = zcr_fricative("ˈɑːssss", zcr_min=0.36, max_ms=290, ls=2.0)
         elif sid == "sh":
-            clips[sid] = zcr_fricative("ˈuːʃːː", zcr_min=0.32, target_ms=320)
+            clips[sid] = zcr_fricative("ˈɪʃʃʃʃ", zcr_min=0.30, max_ms=290, ls=2.0)
         elif sid == "th":
-            clips[sid] = zcr_fricative("ˈɑːθːː", zcr_min=0.26, target_ms=280)
+            clips[sid] = zcr_fricative("ˈɑːθθθθ", zcr_min=0.18, max_ms=240, ls=2.2)
         elif sid == "l":
             clips[sid] = cut_voiced_tail("ˈɪlːlːlːlː", past_peak_ms=140, drop_end_ms=140, max_s=0.19, thresh=0.12, ls=1.8)
         elif sid == "m":
@@ -498,9 +500,9 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "n":
             clips[sid] = cut_voiced_tail("ˈɑːnːnːnːnː", past_peak_ms=170, drop_end_ms=130, max_s=0.26, thresh=0.12, ls=1.6)
         elif sid == "ng":
-            clips[sid] = cut_voiced_tail("sˈɪŋːŋɡ", past_peak_ms=110, drop_end_ms=20, max_s=0.26, thresh=0.12, ls=1.5)
+            clips[sid] = cut_voiced_tail("sˈɪŋɡ", past_peak_ms=110, drop_end_ms=0, max_s=0.26, thresh=0.10, ls=1.5)
         elif sid == "v":
-            clips[sid] = cut_voiced_tail("ˈɪvːvːvːvː", past_peak_ms=130, drop_end_ms=190, max_s=0.26, thresh=0.12, ls=1.8)
+            clips[sid] = cut_voiced_tail("ˈɑːvvvvvv", past_peak_ms=180, drop_end_ms=20, max_s=0.24, thresh=0.10, ls=1.9)
         elif sid == "z":
             clips[sid] = cut_voiced_tail("ˈɪzzzz", past_peak_ms=160, drop_end_ms=40, max_s=0.24, thresh=0.12, ls=2.0)
         elif sid == "dh":
