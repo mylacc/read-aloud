@@ -52,6 +52,7 @@ The checklist is one list for every book: it is kept on the book server, so ever
 
 Nothing is ticked at first, so until patterns are ticked every word is simply said.
 
+<!-- phonics-patterns:start -->
 <details>
 <summary><b>All 74 supported patterns</b>, in 10 groups, as listed in the checklist</summary>
 
@@ -81,7 +82,7 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 |---|---|---|
 | sh | ship | /shh/ |
 | ch | chin | /ch/ |
-| th | thin, this | /th (soft)/ |
+| th | thin, this | /th/ (soft) |
 | wh | when | /w/ |
 | ck | duck | /k/ |
 | ng | ring | /ng/ |
@@ -104,7 +105,7 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 | a_e | cake | /ā/ |
 | i_e | bike | /ī/ |
 | o_e | home | /ō/ |
-| u_e | cute, rule | /ū (you)/ |
+| u_e | cute, rule | /ū/ (you) |
 | e_e | these | /ē/ |
 | Silent e that leaves the vowel alone | have, horse, dance | each letter's own sound |
 
@@ -133,7 +134,7 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 | ow says /ow/ | cow | /ow/ |
 | ou | out | /ow/ |
 | oo | moon | /oo/ |
-| oo | book | /oo (short)/ |
+| oo | book | /oo/ (short) |
 | oi | coin | /oy/ |
 | oy | boy | /oy/ |
 | au | haul | /aw/ |
@@ -169,7 +170,7 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 
 | Pattern | Examples | Hint plays |
 |---|---|---|
-| Schwa: a weak vowel says /uh/ | about, lemon | /uh (schwa)/ |
+| Schwa: a weak vowel says /uh/ | about, lemon | /uh/ (schwa) |
 | a says /aw/ before l or after w | ball, talk, want | /aw/ |
 | Consonant-le | table, little | each letter's own sound |
 | -ed endings | jumped, played, wanted | each letter's own sound |
@@ -180,36 +181,75 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 | Contractions and 's | can't, it's | each letter's own sound |
 
 </details>
+<!-- phonics-patterns:end -->
 
+<!-- phonics-sounds:start -->
 <details>
-<summary><b>The 47 sounds</b> the hints play</summary>
+<summary><b>The 47 sounds</b> the hints play, with a sample of each</summary>
+
+Each ▶ Play link opens that sound from the built-in pack (computer-made with Piper) in your browser's audio player.
 
 **Consonant sounds**
 
-| Sound | As in | Sound | As in | Sound | As in | Sound | As in |
-|---|---|---|---|---|---|---|---|
-| /b/ | bat | /d/ | dog | /fff/ | fan | /g/ | go |
-| /h/ | hat | /j/ | jam | /k/ | kit | /lll/ | leg |
-| /mmm/ | man | /nnn/ | net | /p/ | pig | /rrr/ | red |
-| /sss/ | sun | /t/ | top | /vvv/ | van | /w/ | wet |
-| /y/ | yes | /zzz/ | zip | /ch/ | chin | /shh/ | ship |
-| /th (soft)/ | thin | /th (buzzing)/ | this | /zh/ | treasure | /ng/ | ring |
-| /ks/ | box | /kw/ | queen |  |  |  |  |
+| Sound | As in | Hear it |
+|---|---|---|
+| /b/ | bat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/b.mp3) |
+| /d/ | dog | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/d.mp3) |
+| /fff/ | fan | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/f.mp3) |
+| /g/ | go | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/g.mp3) |
+| /h/ | hat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/h.mp3) |
+| /j/ | jam | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/j.mp3) |
+| /k/ | kit | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/k.mp3) |
+| /lll/ | leg | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/l.mp3) |
+| /mmm/ | man | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/m.mp3) |
+| /nnn/ | net | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/n.mp3) |
+| /p/ | pig | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/p.mp3) |
+| /rrr/ | red | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/r.mp3) |
+| /sss/ | sun | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/s.mp3) |
+| /t/ | top | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/t.mp3) |
+| /vvv/ | van | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/v.mp3) |
+| /w/ | wet | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/w.mp3) |
+| /y/ | yes | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/y.mp3) |
+| /zzz/ | zip | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/z.mp3) |
+| /ch/ | chin | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ch.mp3) |
+| /shh/ | ship | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/sh.mp3) |
+| /th/ (soft) | thin | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/th.mp3) |
+| /th/ (buzzing) | this | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/dh.mp3) |
+| /zh/ | treasure | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/zh.mp3) |
+| /ng/ | ring | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ng.mp3) |
+| /ks/ | box | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ks.mp3) |
+| /kw/ | queen | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/kw.mp3) |
 
 **Vowel sounds**
 
-| Sound | As in | Sound | As in | Sound | As in | Sound | As in |
-|---|---|---|---|---|---|---|---|
-| /ă/ | cat | /ĕ/ | bed | /ĭ/ | sit | /ŏ/ | hot |
-| /ŭ/ | cup | /ā/ | cake | /ē/ | tree | /ī/ | bike |
-| /ō/ | home | /ū (you)/ | cute | /oo/ | moon | /oo (short)/ | book |
-| /aw/ | saw | /ow/ | cow | /oy/ | boy | /uh (schwa)/ | about |
-| /er/ | her | /ar/ | car | /or/ | corn | /air/ | hair |
-| /ear/ | hear |  |  |  |  |  |  |
+| Sound | As in | Hear it |
+|---|---|---|
+| /ă/ | cat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/a.mp3) |
+| /ĕ/ | bed | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/e.mp3) |
+| /ĭ/ | sit | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/i.mp3) |
+| /ŏ/ | hot | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/o.mp3) |
+| /ŭ/ | cup | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/u.mp3) |
+| /ā/ | cake | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ay.mp3) |
+| /ē/ | tree | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ee.mp3) |
+| /ī/ | bike | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ie.mp3) |
+| /ō/ | home | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oe.mp3) |
+| /ū/ (you) | cute | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/yoo.mp3) |
+| /oo/ | moon | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oo.mp3) |
+| /oo/ (short) | book | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/uu.mp3) |
+| /aw/ | saw | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/aw.mp3) |
+| /ow/ | cow | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ow.mp3) |
+| /oy/ | boy | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oy.mp3) |
+| /uh/ (schwa) | about | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/uh.mp3) |
+| /er/ | her | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/er.mp3) |
+| /ar/ | car | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ar.mp3) |
+| /or/ | corn | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/or.mp3) |
+| /air/ | hair | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/air.mp3) |
+| /ear/ | hear | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ear.mp3) |
 
 Hear every sound inside 21 common words, or try any word against your ticked patterns, on the **Sound-It-Out Tester** (`/sounds.html`). The built-in sounds are computer-made stand-ins; see [Custom Phonogram Recordings](#custom-phonogram-recordings) to use your own voice.
 
 </details>
+<!-- phonics-sounds:end -->
 
 ## Quick Start (Docker Compose)
 
@@ -260,7 +300,7 @@ npm run dev
 
 ### Custom Phonogram Recordings
 
-The app ships with synthesized phonogram audio in `public/phonograms/` generated with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT). You can audition all 47 sounds inside 21 common words on `/sounds.html`, regenerate the stand-in pack with `uv run --with piper-tts --with numpy python tools/phonics/clips.py synth`, or record your own voice using `tools/phonics/clips.py` and drop `index.json` and `sounds.wav` into `data/phonograms/`.
+The app ships with synthesized phonogram audio in `public/phonograms/` generated with [Piper TTS](https://github.com/rhasspy/piper) (`en_US-lessac-high`, MIT). You can audition all 47 sounds inside 21 common words on `/sounds.html`, regenerate the stand-in pack with `uv run --with piper-tts --with numpy python tools/phonics/clips.py synth`, or record your own voice using `tools/phonics/clips.py` and drop `index.json` and `sounds.wav` into `data/phonograms/`. After changing the built-in pack, run `python3 scripts/readme_phonics.py` to refresh the sound list and samples in this README (`--check` reports whether it is out of date).
 
 ### Narrator Audio Worker
 
