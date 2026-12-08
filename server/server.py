@@ -38,6 +38,8 @@ API (JSON unless noted):
   GET    /api/hints                     {"known": [...], "maxSteps": 1|2, "glowFirst": bool, "marks": bool, "terms": "og"|"animals"|"wilson", "updated": ms} sound-it-out settings
   PUT    /api/hints                     same shape; replaces them
   GET    /api/phonograms/<file>         index.json or sounds.wav of a recorded phonogram pack, when data/phonograms has one
+  PUT    /api/phonograms/<file>         save a recorded phonogram pack (sounds.wav or index.json) into data/phonograms
+  DELETE /api/phonograms                remove a saved phonogram pack so the app falls back to built-in sounds
   GET    /api/marks                     {"demoSessions": [...]} sessions marked as demo by hand on the reading report
   POST   /api/marks                     {"session": id, "demo": true|false} marks or unmarks one session
                                          {"tap": id, "misclick": true|false} false: that tap was not a misclick after all
@@ -108,6 +110,7 @@ EVENT_STR_FIELDS = {
 EVENT_NUM_FIELDS = ("t", "loc", "words", "names", "ms", "k", "step", "of")
 EVENT_FLAGS = ("demo", "name")
 MAX_BUG = 1024 * 1024
+MAX_PHONOGRAM_WAV = 16 * 1024 * 1024
 BUG_LABEL = "bug report"
 
 mimetypes.add_type("font/woff2", ".woff2")
@@ -843,6 +846,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.put_pin()
             if parts == ["api", "hints"]:
                 return self.put_hints()
+            if len(parts) == 3 and parts[:2] == ["api", "phonograms"]:
+                return self.put_phonogram(parts[2])
             if parts == ["api", "vocab-progress"]:
                 return self.put_vocab_progress()
         except ValueError as e:
@@ -882,6 +887,8 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.rmtree(d, ignore_errors=True)  # uploads in progress: nothing worth keeping
                     return self.send_json({"ok": True})
                 return self.send_json({"ok": self.store.remove_dir(d, f"{parts[2]}-narrator")})
+            if parts == ["api", "phonograms"]:
+                return self.delete_phonograms()
         except ValueError as e:
             return self.error(HTTPStatus.BAD_REQUEST, str(e))
         self.error(HTTPStatus.NOT_FOUND, "not found")
@@ -1199,6 +1206,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(HTTPStatus.BAD_REQUEST, "send {\"words\": {...}, \"updated\": ms}")
         saved = self.events.write_vocab_progress(data)
         return self.send_json(saved)
+
+    def put_phonogram(self, name: str):
+        if name not in ("index.json", "sounds.wav"):
+            return self.error(HTTPStatus.NOT_FOUND, "not found")
+        body = self.read_body(MAX_PHONOGRAM_WAV if name == "sounds.wav" else 256 * 1024)
+        if body is None:
+            return
+        if name == "sounds.wav":
+            if len(body) < 44 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+                return self.error(HTTPStatus.BAD_REQUEST, "expected a WAV audio file")
+        else:
+            try:
+                data = json.loads(body or b"{}")
+            except json.JSONDecodeError:
+                return self.error(HTTPStatus.BAD_REQUEST, "invalid JSON")
+            if (
+                not isinstance(data, dict)
+                or data.get("version") != 1
+                or data.get("file") != "sounds.wav"
+                or not isinstance(data.get("clips"), dict)
+            ):
+                return self.error(HTTPStatus.BAD_REQUEST, "invalid phonogram index")
+            body = (json.dumps(data, indent=1) + "\n").encode("utf-8")
+        dest = self.store.books.parent / "phonograms" / name
+        write_atomic(dest, body)
+        return self.send_json({"ok": True, "file": name, "bytes": len(body)})
+
+    def delete_phonograms(self):
+        pack = self.store.books.parent / "phonograms"
+        removed = False
+        for name in ("index.json", "sounds.wav"):
+            p = pack / name
+            if p.is_file():
+                p.unlink()
+                removed = True
+        return self.send_json({"ok": True, "removed": removed})
 
     def post_vocab_progress(self):
         body = self.read_body(16 * 1024)

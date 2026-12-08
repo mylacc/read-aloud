@@ -26,9 +26,70 @@
             <p id="pack-detail" class="muted"></p>
           </div>
           <div class="pack-actions">
+            <button id="studio-toggle-btn" type="button" class="btn primary" aria-expanded="false" aria-controls="studio-section">🎙 Record my voice</button>
             <button id="stop-btn" type="button" class="btn" disabled>Stop audio</button>
           </div>
         </div>
+      </section>
+
+      <section id="studio-section" class="card studio-card" hidden>
+        <div class="studio-head">
+          <div>
+            <h2>Record your own voice</h2>
+            <p class="muted">Record all 47 sounds or just replace individual sounds you want to improve. Your recordings play live in the test words below right away.</p>
+          </div>
+          <button id="studio-close-btn" type="button" class="btn">Close</button>
+        </div>
+
+        <p id="studio-insecure" class="studio-warn" hidden>
+          Live microphone recording requires <b>HTTPS</b> or <b>localhost</b>. On a plain LAN HTTP address, you can still use <b>Upload clip</b> for any sound, or record from <code>http://localhost:8097/sounds.html</code>.
+        </p>
+
+        <div class="studio-progress-row">
+          <div class="studio-progress-meta">
+            <span id="studio-progress-text">0 of 47 recorded by you</span>
+            <span id="studio-dirty-badge" class="status-pill needs" hidden>Unsaved changes</span>
+          </div>
+          <progress id="studio-progress" max="47" value="0"></progress>
+        </div>
+
+        <div class="studio-stage">
+          <div class="studio-prompt">
+            <span id="studio-step-num" class="muted"></span>
+            <div class="studio-sound-line">
+              <strong id="studio-say" class="studio-say"></strong>
+              <span id="studio-as" class="studio-as"></span>
+              <span id="studio-source-pill" class="status-pill"></span>
+            </div>
+            <p id="studio-tip" class="muted"></p>
+          </div>
+
+          <div class="studio-controls">
+            <button id="rec-btn" type="button" class="btn rec-btn">● Record</button>
+            <button id="rec-hear-btn" type="button" class="btn">▶ Hear sound</button>
+            <label class="btn upload-label">
+              Upload clip
+              <input id="rec-upload" type="file" accept="audio/*" hidden />
+            </label>
+            <button id="rec-undo-btn" type="button" class="btn" hidden>↶ Revert sound</button>
+          </div>
+
+          <p id="rec-feedback" class="studio-feedback" aria-live="polite"></p>
+
+          <div class="studio-nav">
+            <button id="rec-prev-btn" type="button" class="btn">← Previous</button>
+            <button id="rec-next-unrec-btn" type="button" class="btn">Next unrecorded ›</button>
+            <button id="rec-next-btn" type="button" class="btn">Next →</button>
+          </div>
+        </div>
+
+        <div class="studio-save-bar">
+          <button id="studio-save-btn" type="button" class="btn primary" disabled>Save voice pack to server</button>
+          <button id="studio-dl-wav-btn" type="button" class="btn">Download sounds.wav</button>
+          <button id="studio-dl-json-btn" type="button" class="btn">Download index.json</button>
+          <button id="studio-reset-btn" type="button" class="btn danger" hidden>Reset to built-in sounds</button>
+        </div>
+        <p id="studio-save-status" class="muted" aria-live="polite"></p>
       </section>
 
       <section id="custom-section" class="card custom-card" hidden>
@@ -68,7 +129,7 @@
         <div class="section-head">
           <div>
             <h2>All 47 sounds</h2>
-            <p class="muted">Tap a sound to hear it on its own. Select <b>Filter words</b> to jump to the test words that use that sound.</p>
+            <p class="muted">Tap a sound to hear it on its own, tap <b>🎙</b> to record your own voice for that sound, or select <b>Words</b> to see which test words use it.</p>
           </div>
         </div>
         <div id="soundboard" class="soundboard"></div>

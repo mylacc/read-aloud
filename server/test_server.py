@@ -176,14 +176,22 @@ class ServerTest(unittest.TestCase):
 
     def test_recorded_phonograms(self):
         self.assertEqual(self.req("GET", "/api/phonograms/index.json")[0], 404)
-        pack = self.root / "data" / "phonograms"
-        pack.mkdir(parents=True)
-        (pack / "index.json").write_text('{"version": 1}')
-        (pack / "sounds.wav").write_bytes(b"RIFF")
-        (pack / "secret.txt").write_text("no")
-        self.assertEqual(json.loads(self.req("GET", "/api/phonograms/index.json")[2]), {"version": 1})
-        self.assertEqual(self.req("GET", "/api/phonograms/sounds.wav")[2], b"RIFF")
+        wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x00" * 28
+        idx = {"version": 1, "source": "recorded", "file": "sounds.wav", "clips": {"a": [0, 200]}}
+        # Reject bad filenames, non-WAV data, and invalid indexes
+        self.assertEqual(self.req("PUT", "/api/phonograms/secret.txt", b"no", "application/octet-stream")[0], 404)
+        self.assertEqual(self.req("PUT", "/api/phonograms/sounds.wav", b"not-a-wav", "audio/wav")[0], 400)
+        self.assertEqual(self.req("PUT", "/api/phonograms/index.json", {"version": 2})[0], 400)
+        # Save valid WAV and index.json
+        self.assertEqual(self.req("PUT", "/api/phonograms/sounds.wav", wav, "audio/wav")[0], 200)
+        self.assertEqual(self.req("PUT", "/api/phonograms/index.json", idx)[0], 200)
+        self.assertEqual(json.loads(self.req("GET", "/api/phonograms/index.json")[2]), idx)
+        self.assertEqual(self.req("GET", "/api/phonograms/sounds.wav")[2], wav)
         self.assertEqual(self.req("GET", "/api/phonograms/secret.txt")[0], 404)
+        # Delete reverts cleanly
+        self.assertEqual(json.loads(self.req("DELETE", "/api/phonograms")[2]), {"ok": True, "removed": True})
+        self.assertEqual(self.req("GET", "/api/phonograms/index.json")[0], 404)
+        self.assertEqual(self.req("GET", "/api/phonograms/sounds.wav")[0], 404)
 
     def test_grownup_pin(self):
         rec = {"salt": "ab12", "hash": "0" * 64}

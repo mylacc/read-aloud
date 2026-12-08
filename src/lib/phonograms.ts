@@ -86,6 +86,19 @@ export class PhonogramPlayer {
     return null;
   }
 
+  /** Create a player directly from an in-memory AudioBuffer (for live previewing recordings). */
+  static fromBuffer(buffer: AudioBuffer, index: PhonogramIndex, audio?: AudioContext): PhonogramPlayer {
+    const p = new PhonogramPlayer("", index);
+    p.buffer = buffer;
+    if (audio) p.audio = audio;
+    return p;
+  }
+
+  /** The decoded AudioBuffer of the loaded pack, if available. */
+  get audioBuffer(): AudioBuffer | null {
+    return this.buffer;
+  }
+
   /** The sounds that are computer-made stand-ins: all of them in the built-in pack, none in a full recording. */
   get standins(): string[] {
     if (this.index.source === "recorded") return [];

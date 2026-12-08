@@ -6,6 +6,8 @@
   --need-bg: #fff3df;
   --need-ink: #8a4b08;
   --need-border: #e8c996;
+  --rec-red: #c62828;
+  --rec-red-bg: #fdecea;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -15,6 +17,8 @@
     --need-bg: #3b2d16;
     --need-ink: #f5c07a;
     --need-border: #634a20;
+    --rec-red: #ff8a80;
+    --rec-red-bg: #401b1b;
   }
 }
 
@@ -68,6 +72,7 @@
 
 .pack-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -76,6 +81,8 @@
 .chunk-chip:focus-visible,
 .sound-tile:focus-visible,
 .tile-filter:focus-visible,
+.tile-rec:focus-visible,
+.upload-label:focus-within,
 .custom-field input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -91,6 +98,146 @@
 .btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* Recording Studio */
+.studio-card {
+  border-color: var(--accent);
+  display: grid;
+  gap: 14px;
+}
+
+.studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.studio-head > div {
+  flex: 1 1 300px;
+  min-inline-size: 0;
+}
+
+.studio-warn {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--need-bg);
+  color: var(--need-ink);
+  border: 1px solid var(--need-border);
+  font-size: 14px;
+}
+
+.studio-progress-row {
+  display: grid;
+  gap: 6px;
+}
+
+.studio-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.studio-progress-row progress {
+  inline-size: 100%;
+  block-size: 10px;
+  accent-color: var(--accent);
+}
+
+.studio-stage {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.studio-sound-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-block-start: 4px;
+}
+
+.studio-say {
+  font-family: var(--reader-font);
+  font-size: 36px;
+  line-height: 1.1;
+}
+
+.studio-as {
+  font-size: 20px;
+  color: var(--muted);
+}
+
+.studio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-btn {
+  background: var(--rec-red);
+  border-color: var(--rec-red);
+  color: #ffffff;
+  font-weight: 700;
+  min-inline-size: 126px;
+}
+
+.rec-btn.recording {
+  background: var(--rec-red-bg);
+  color: var(--rec-red);
+  border-color: var(--rec-red);
+  box-shadow: 0 0 0 3px rgba(198, 40, 40, 0.2);
+}
+
+.upload-label {
+  cursor: pointer;
+}
+
+.studio-feedback {
+  margin: 0;
+  font-size: 14px;
+  min-block-size: 1.4em;
+}
+
+.studio-feedback.ok {
+  color: var(--ready-ink);
+  font-weight: 600;
+}
+
+.studio-feedback.err {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.studio-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.studio-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-save-bar .btn.danger {
+  margin-inline-start: auto;
 }
 
 /* Custom word tester */
@@ -386,7 +533,7 @@
 
 .tile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
   gap: 8px;
 }
 
@@ -397,6 +544,10 @@
   border-radius: 10px;
   background: var(--bg);
   overflow: clip;
+}
+
+.tile-wrap.recorded {
+  border-color: var(--ready-border);
 }
 
 .tile-wrap.selected {
@@ -422,10 +573,28 @@
   background: var(--sentence);
 }
 
+.tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  inline-size: 100%;
+}
+
 .tile-say {
   font-family: var(--reader-font);
   font-size: 17px;
   font-weight: 700;
+}
+
+.tile-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ready-bg);
+  color: var(--ready-ink);
+  border: 1px solid var(--ready-border);
 }
 
 .tile-as {
@@ -444,19 +613,27 @@
   color: var(--muted);
 }
 
-.tile-filter {
+.tile-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tile-filter,
+.tile-rec {
   border: 0;
   background: transparent;
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
-  padding: 2px 4px;
+  padding: 2px 5px;
   border-radius: 4px;
   cursor: pointer;
-  min-block-size: 24px;
+  min-block-size: 26px;
 }
 
-.tile-filter:hover {
+.tile-filter:hover,
+.tile-rec:hover {
   text-decoration: underline;
 }
 

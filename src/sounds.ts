@@ -1,9 +1,9 @@
 /**
- * Sound-it-out tester page (sounds.html).
+ * Sound-it-out tester & browser voice recorder page (sounds.html).
  *
  * Lets grown-ups audition the active phonogram pack inside 21 common words
- * covering all 47 sounds, inspect any custom word, and see which Orton-Gillingham
- * patterns each word uses against the saved profile.
+ * covering all 47 sounds, inspect any custom word, and record (or upload)
+ * their own voice for any or all 47 sounds right in the browser.
  */
 
 import "./reader.css";
@@ -11,6 +11,7 @@ import "./sounds.css";
 import { explainPlan, planWord } from "./lib/hintladder";
 import { readLocalProfile, saveProfile, syncProfile, tickPatterns, type StoredProfile } from "./lib/hintprofile";
 import { loadPronDict, patternLabel, SOUNDS, studyWord, type PronDict, type SoundedWord } from "./lib/phonics";
+import { buildPhonogramPack, extractPackClips, mixToMono, PACK_RATE, processRecording, SOUND_IDS } from "./lib/phonogramrecorder";
 import { PhonogramPlayer, type SoundGroup } from "./lib/phonograms";
 import { normalizeWord } from "./lib/readinglog";
 import { resolveTestWords, SOUND_GROUPS, type TestWordEntry } from "./lib/soundtest";
@@ -19,6 +20,10 @@ import { DEFAULT_SPEECH, speak, stopSpeaking, type SpeechSettings } from "./lib/
 const SOUND_GAP_MS = 260;
 const SYLLABLE_GAP_MS = 450;
 const BLEND_OVERLAP_MS = 40;
+const AUTO_STOP_MS = 2200;
+
+const STOPS = new Set(["b", "d", "g", "h", "j", "k", "p", "t", "w", "y", "ch", "kw"]);
+const HELD = new Set(["f", "l", "m", "n", "r", "s", "v", "z", "sh", "th", "dh", "zh", "ng"]);
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -32,6 +37,27 @@ let activeFilter: "all" | "ready" | "needs" = "all";
 let activeSoundFilter: string | null = null;
 let resolvedWords: { entry: TestWordEntry; sounded: SoundedWord }[] = [];
 let activeCleanup: (() => void) | null = null;
+
+// Voice studio state
+let hasServerPack = false;
+let baseClips: Record<string, Float32Array> = {};
+let baseStandins = new Set<string>();
+let workingClips: Record<string, Float32Array> = {};
+let workingStandins = new Set<string>();
+let dirtyIds = new Set<string>();
+let studioIdx = 0;
+let micStream: MediaStream | null = null;
+let mediaRecorder: MediaRecorder | null = null;
+let recStopTimer = 0;
+let audioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (!audioCtx) {
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  return audioCtx;
+}
 
 function readSpeechSettings(): SpeechSettings {
   try {
@@ -157,7 +183,6 @@ function renderWordCard(s: SoundedWord, focusText?: string, allowTick = false): 
   const card = document.createElement("article");
   card.className = "word-card";
 
-  // Header: word with live grapheme spans + readiness pill
   const head = document.createElement("div");
   head.className = "word-head";
 
@@ -195,7 +220,6 @@ function renderWordCard(s: SoundedWord, focusText?: string, allowTick = false): 
     card.append(focus);
   }
 
-  // Grapheme / sound chips
   const chunkRow = document.createElement("div");
   chunkRow.className = "chunk-row";
   const chips: WordCardRefs["chips"] = [];
@@ -248,7 +272,6 @@ function renderWordCard(s: SoundedWord, focusText?: string, allowTick = false): 
 
   const refs: WordCardRefs = { card, pieces, chips };
 
-  // Playback buttons: Sounds, Blend (or Syllables + Blend), Word
   const actions = document.createElement("div");
   actions.className = "word-actions";
 
@@ -299,14 +322,12 @@ function renderWordCard(s: SoundedWord, focusText?: string, allowTick = false): 
 
   card.append(actions, chunkRow);
 
-  // OG patterns row
   const patRow = document.createElement("div");
   patRow.className = "pattern-row";
   for (const pid of s.patterns) {
     const tag = document.createElement("span");
     const isKnown = known.has(pid);
     tag.className = `pat-tag${isKnown ? " known" : ""}`;
-    // Short readable name before the parenthetical examples
     const full = patternLabel(pid);
     tag.textContent = `${isKnown ? "✓ " : ""}${full.replace(/\s*\([^)]*\)$/, "")}`;
     tag.title = full;
@@ -334,6 +355,252 @@ function renderWordCard(s: SoundedWord, focusText?: string, allowTick = false): 
   return card;
 }
 
+// ---------- Browser voice studio ----------
+
+function rebuildLivePlayer(): void {
+  const ac = getAudioContext();
+  if (!ac) return;
+  try {
+    const built = buildPhonogramPack(workingClips, [...workingStandins]);
+    const buf = ac.createBuffer(1, built.pcm.length, PACK_RATE);
+    buf.getChannelData(0).set(built.pcm);
+    player?.stop();
+    player = PhonogramPlayer.fromBuffer(buf, built.index, ac);
+  } catch (e) {
+    console.error("Failed to rebuild live phonogram buffer:", e);
+  }
+}
+
+function setRecFeedback(msg: string, tone: "" | "ok" | "err" = ""): void {
+  const el = $("rec-feedback");
+  el.textContent = msg;
+  el.className = `studio-feedback${tone ? " " + tone : ""}`;
+}
+
+function renderStudio(): void {
+  const total = SOUND_IDS.length;
+  const recordedCount = total - workingStandins.size;
+  $("studio-progress-text").textContent = `${recordedCount} of ${total} sounds recorded by you`;
+  const prog = $<HTMLProgressElement>("studio-progress");
+  prog.max = total;
+  prog.value = recordedCount;
+  $("studio-dirty-badge").hidden = dirtyIds.size === 0;
+
+  const s = SOUNDS[studioIdx];
+  const isStandin = workingStandins.has(s.id);
+  const dur = player?.index.clips[s.id]?.[1];
+  $("studio-step-num").textContent = `Sound ${studioIdx + 1} of ${total} (${s.id})`;
+  $("studio-say").textContent = s.say;
+  $("studio-as").textContent = `as in “${s.as}”`;
+
+  const pill = $("studio-source-pill");
+  pill.className = `status-pill ${isStandin ? "needs" : "ready"}`;
+  pill.textContent = isStandin ? "Stand-in" : `✓ Recorded${dur ? ` · ${dur} ms` : ""}`;
+
+  $("studio-tip").textContent = STOPS.has(s.id)
+    ? `Keep it short and crisp — say just the sound “${s.say}” without adding “uh” at the end.`
+    : HELD.has(s.id)
+      ? `Hold the sound smoothly for a brief moment (“${s.say}”), with no vowel before or after.`
+      : `Say the vowel sound clearly on its own (“${s.say}”, as in ${s.as}).`;
+
+  const hasMic = Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia);
+  $("studio-insecure").hidden = hasMic;
+  const recBtn = $<HTMLButtonElement>("rec-btn");
+  recBtn.disabled = !hasMic;
+  const isRec = Boolean(mediaRecorder && mediaRecorder.state === "recording");
+  recBtn.classList.toggle("recording", isRec);
+  recBtn.textContent = isRec ? "■ Stop" : "● Record";
+
+  $<HTMLButtonElement>("rec-undo-btn").hidden = !dirtyIds.has(s.id);
+  $<HTMLButtonElement>("rec-prev-btn").disabled = studioIdx === 0;
+  $<HTMLButtonElement>("rec-next-btn").disabled = studioIdx === total - 1;
+  $<HTMLButtonElement>("rec-next-unrec-btn").disabled = workingStandins.size === 0;
+  $<HTMLButtonElement>("studio-save-btn").disabled = dirtyIds.size === 0;
+  $("studio-reset-btn").hidden = !hasServerPack && dirtyIds.size === 0;
+}
+
+function openStudio(soundId?: string): void {
+  if (soundId) {
+    const idx = SOUNDS.findIndex((s) => s.id === soundId);
+    if (idx >= 0) studioIdx = idx;
+  }
+  const sec = $("studio-section");
+  sec.hidden = false;
+  $("studio-toggle-btn").setAttribute("aria-expanded", "true");
+  setRecFeedback("");
+  renderStudio();
+  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function closeStudio(): void {
+  stopRecordingIfActive();
+  releaseMic();
+  $("studio-section").hidden = true;
+  $("studio-toggle-btn").setAttribute("aria-expanded", "false");
+}
+
+function releaseMic(): void {
+  if (micStream) {
+    micStream.getTracks().forEach((t) => t.stop());
+    micStream = null;
+  }
+}
+
+function stopRecordingIfActive(): void {
+  clearTimeout(recStopTimer);
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    try {
+      mediaRecorder.stop();
+    } catch {
+      /* already stopped */
+    }
+  }
+}
+
+async function ingestAudioBlob(blob: Blob, soundId: string): Promise<void> {
+  const ac = getAudioContext();
+  if (!ac) {
+    setRecFeedback("Web Audio is not available in this browser.", "err");
+    return;
+  }
+  if (ac.state !== "running") await ac.resume().catch(() => {});
+  let decoded: AudioBuffer;
+  try {
+    decoded = await ac.decodeAudioData(await blob.arrayBuffer());
+  } catch {
+    setRecFeedback("Could not decode that audio clip. Try recording again or choosing a WAV/M4A/MP3 file.", "err");
+    return;
+  }
+  const trimmed = processRecording(mixToMono(decoded), decoded.sampleRate);
+  if (!trimmed) {
+    setRecFeedback("Didn't catch a clear sound — try speaking a little closer to the mic.", "err");
+    return;
+  }
+  workingClips[soundId] = trimmed;
+  workingStandins.delete(soundId);
+  dirtyIds.add(soundId);
+  rebuildLivePlayer();
+  renderAll();
+  renderStudio();
+  const ms = Math.round((trimmed.length / PACK_RATE) * 1000);
+  setRecFeedback(`Captured ${ms} ms — trimmed & normalized! Playing it back now…`, "ok");
+  announce(`Recorded ${SOUND_BY_ID.get(soundId)?.say ?? soundId}, ${ms} milliseconds.`);
+  playSingleClip(soundId);
+}
+
+async function toggleRecord(): Promise<void> {
+  if (mediaRecorder && mediaRecorder.state === "recording") {
+    stopRecordingIfActive();
+    return;
+  }
+  stopAll();
+  const s = SOUNDS[studioIdx];
+  try {
+    if (!micStream || !micStream.active) {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    }
+  } catch (e) {
+    setRecFeedback(`Microphone permission needed: ${(e as Error).message}`, "err");
+    return;
+  }
+
+  const chunks: Blob[] = [];
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(micStream, mime ? { mimeType: mime } : undefined);
+  mediaRecorder = rec;
+  rec.ondataavailable = (ev) => {
+    if (ev.data.size > 0) chunks.push(ev.data);
+  };
+  rec.onstop = () => {
+    clearTimeout(recStopTimer);
+    mediaRecorder = null;
+    renderStudio();
+    if (chunks.length) {
+      const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+      void ingestAudioBlob(blob, s.id);
+    }
+  };
+  rec.start();
+  setRecFeedback(`Listening for “${s.say}” (as in ${s.as})… click Stop when done.`);
+  renderStudio();
+  recStopTimer = window.setTimeout(() => stopRecordingIfActive(), AUTO_STOP_MS);
+}
+
+async function savePackToServer(): Promise<void> {
+  const statusEl = $("studio-save-status");
+  const saveBtn = $<HTMLButtonElement>("studio-save-btn");
+  saveBtn.disabled = true;
+  statusEl.textContent = "Encoding and saving voice pack to server…";
+  try {
+    const built = buildPhonogramPack(workingClips, [...workingStandins]);
+    const r1 = await fetch("/api/phonograms/sounds.wav", {
+      method: "PUT",
+      headers: { "Content-Type": "audio/wav" },
+      body: new Blob([built.wav.buffer as ArrayBuffer], { type: "audio/wav" }),
+    });
+    if (!r1.ok) throw new Error(`Server returned ${r1.status} while saving sounds.wav`);
+    const r2 = await fetch("/api/phonograms/index.json", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(built.index, null, 1),
+    });
+    if (!r2.ok) throw new Error(`Server returned ${r2.status} while saving index.json`);
+    hasServerPack = true;
+    baseClips = { ...workingClips };
+    baseStandins = new Set(workingStandins);
+    dirtyIds.clear();
+    renderAll();
+    renderStudio();
+    statusEl.textContent = "Saved! Every device connected to your book server will now use your voice pack.";
+    announce("Saved voice pack to server.");
+  } catch (e) {
+    saveBtn.disabled = false;
+    statusEl.textContent = `Couldn't save to server (${(e as Error).message}). You can still use Download sounds.wav + index.json below.`;
+  }
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function resetToBuiltIn(): Promise<void> {
+  if (!window.confirm("Remove your saved voice recordings and revert to the built-in sounds?")) return;
+  stopAll();
+  const statusEl = $("studio-save-status");
+  try {
+    if (hasServerPack) {
+      const r = await fetch("/api/phonograms", { method: "DELETE" });
+      if (!r.ok) throw new Error(`Server returned ${r.status}`);
+    }
+    hasServerPack = false;
+    dirtyIds.clear();
+    player = await PhonogramPlayer.load(["./phonograms/"]);
+    if (player?.audioBuffer) {
+      baseClips = extractPackClips(player.audioBuffer, player.index);
+      baseStandins = new Set(player.standins);
+      workingClips = { ...baseClips };
+      workingStandins = new Set(baseStandins);
+    }
+    renderAll();
+    renderStudio();
+    statusEl.textContent = "Reverted to built-in sounds.";
+    announce("Reverted to built-in sounds.");
+  } catch (e) {
+    statusEl.textContent = `Couldn't reset server pack: ${(e as Error).message}`;
+  }
+}
+
+// ---------- Page rendering ----------
+
 function updatePackCard(): void {
   const card = $("pack-card");
   card.hidden = false;
@@ -351,7 +618,7 @@ function updatePackCard(): void {
       : idx.source === "mixed"
         ? `Mixed voice pack (${total - standins} recorded, ${standins} stand-in)`
         : "Built-in stand-in voice pack";
-  $("pack-title").textContent = `${label} · ${total} sounds`;
+  $("pack-title").textContent = `${label} · ${total} sounds${dirtyIds.size ? " (previewing unsaved recordings)" : ""}`;
   const parts: string[] = [];
   if (idx.credit) parts.push(idx.credit);
   parts.push(`${profile.known.length} OG patterns currently ticked in Grown-up settings.`);
@@ -409,32 +676,51 @@ function renderSoundboard(): void {
     for (const id of spec.ids) {
       const s = SOUND_BY_ID.get(id);
       if (!s) continue;
+      const isRecorded = !workingStandins.has(id);
       const wrap = document.createElement("div");
-      wrap.className = `tile-wrap${activeSoundFilter === id ? " selected" : ""}`;
+      wrap.className = `tile-wrap${isRecorded ? " recorded" : ""}${activeSoundFilter === id ? " selected" : ""}`;
 
       const tile = document.createElement("button");
       tile.type = "button";
       tile.className = "sound-tile";
       tile.setAttribute("aria-label", `Play sound ${s.say}, as in ${s.as}`);
 
+      const top = document.createElement("div");
+      top.className = "tile-top";
       const say = document.createElement("span");
       say.className = "tile-say";
       say.textContent = s.say;
+      top.append(say);
+      if (isRecorded) {
+        const badge = document.createElement("span");
+        badge.className = "tile-badge";
+        badge.textContent = "Yours";
+        top.append(badge);
+      }
 
       const as = document.createElement("span");
       as.className = "tile-as";
       as.textContent = s.as;
 
-      tile.append(say, as);
-      tile.addEventListener("click", () => {
-        playSingleClip(id);
-      });
+      tile.append(top, as);
+      tile.addEventListener("click", () => playSingleClip(id));
 
       const meta = document.createElement("div");
       meta.className = "tile-meta";
       const dur = player?.index.clips[id]?.[1];
       const durSpan = document.createElement("span");
       durSpan.textContent = dur ? `${dur} ms` : "—";
+
+      const actions = document.createElement("div");
+      actions.className = "tile-actions";
+
+      const recBtn = document.createElement("button");
+      recBtn.type = "button";
+      recBtn.className = "tile-rec";
+      recBtn.textContent = "🎙";
+      recBtn.title = `Record your own “${s.say}”`;
+      recBtn.setAttribute("aria-label", `Record sound ${s.say}`);
+      recBtn.addEventListener("click", () => openStudio(id));
 
       const filterBtn = document.createElement("button");
       filterBtn.type = "button";
@@ -451,7 +737,8 @@ function renderSoundboard(): void {
         }
       });
 
-      meta.append(durSpan, filterBtn);
+      actions.append(recBtn, filterBtn);
+      meta.append(durSpan, actions);
       wrap.append(tile, meta);
       grid.append(wrap);
     }
@@ -499,6 +786,68 @@ function renderAll(): void {
 function wireEvents(): void {
   $("stop-btn").addEventListener("click", stopAll);
 
+  $("studio-toggle-btn").addEventListener("click", () => {
+    if ($("studio-section").hidden) openStudio();
+    else closeStudio();
+  });
+  $("studio-close-btn").addEventListener("click", closeStudio);
+  $("rec-btn").addEventListener("click", () => void toggleRecord());
+  $("rec-hear-btn").addEventListener("click", () => playSingleClip(SOUNDS[studioIdx].id));
+  $<HTMLInputElement>("rec-upload").addEventListener("change", (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    (e.target as HTMLInputElement).value = "";
+    if (file) void ingestAudioBlob(file, SOUNDS[studioIdx].id);
+  });
+  $("rec-undo-btn").addEventListener("click", () => {
+    const id = SOUNDS[studioIdx].id;
+    if (baseClips[id]) workingClips[id] = baseClips[id];
+    if (baseStandins.has(id)) workingStandins.add(id);
+    else workingStandins.delete(id);
+    dirtyIds.delete(id);
+    rebuildLivePlayer();
+    renderAll();
+    renderStudio();
+    setRecFeedback(`Reverted “${SOUNDS[studioIdx].say}”.`);
+  });
+  $("rec-prev-btn").addEventListener("click", () => {
+    if (studioIdx > 0) {
+      stopRecordingIfActive();
+      studioIdx--;
+      setRecFeedback("");
+      renderStudio();
+    }
+  });
+  $("rec-next-btn").addEventListener("click", () => {
+    if (studioIdx + 1 < SOUNDS.length) {
+      stopRecordingIfActive();
+      studioIdx++;
+      setRecFeedback("");
+      renderStudio();
+    }
+  });
+  $("rec-next-unrec-btn").addEventListener("click", () => {
+    stopRecordingIfActive();
+    for (let step = 1; step <= SOUNDS.length; step++) {
+      const idx = (studioIdx + step) % SOUNDS.length;
+      if (workingStandins.has(SOUNDS[idx].id)) {
+        studioIdx = idx;
+        setRecFeedback("");
+        renderStudio();
+        return;
+      }
+    }
+  });
+  $("studio-save-btn").addEventListener("click", () => void savePackToServer());
+  $("studio-dl-wav-btn").addEventListener("click", () => {
+    const built = buildPhonogramPack(workingClips, [...workingStandins]);
+    downloadBlob(new Blob([built.wav.buffer as ArrayBuffer], { type: "audio/wav" }), "sounds.wav");
+  });
+  $("studio-dl-json-btn").addEventListener("click", () => {
+    const built = buildPhonogramPack(workingClips, [...workingStandins]);
+    downloadBlob(new Blob([JSON.stringify(built.index, null, 1) + "\n"], { type: "application/json" }), "index.json");
+  });
+  $("studio-reset-btn").addEventListener("click", () => void resetToBuiltIn());
+
   $("custom-form").addEventListener("submit", (e) => {
     e.preventDefault();
     renderCustomWord($<HTMLInputElement>("custom-word").value);
@@ -520,18 +869,32 @@ function wireEvents(): void {
       renderWords();
     });
   }
+
+  window.addEventListener("pagehide", () => {
+    stopRecordingIfActive();
+    releaseMic();
+  });
 }
 
 async function init(): Promise<void> {
   wireEvents();
-  const [loadedDict, loadedPlayer, synced] = await Promise.all([
+  const [loadedDict, serverCheck, loadedPlayer, synced] = await Promise.all([
     loadPronDict(),
+    fetch("/api/phonograms/index.json", { cache: "no-cache" }).then((r) => r.ok).catch(() => false),
     PhonogramPlayer.load(),
     syncProfile().catch(() => ({ profile, onServer: false })),
   ]);
   dict = loadedDict;
+  hasServerPack = serverCheck;
   player = loadedPlayer;
   profile = synced.profile;
+
+  if (player?.audioBuffer) {
+    baseClips = extractPackClips(player.audioBuffer, player.index);
+    baseStandins = new Set(player.standins);
+    workingClips = { ...baseClips };
+    workingStandins = new Set(baseStandins);
+  }
 
   const status = $("status");
   if (!dict) {

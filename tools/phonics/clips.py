@@ -380,7 +380,7 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
     # Exact espeak-ng en-us IPA with primary stress ˈ on every stressed vowel (without ˈ, Piper reduces vowels).
     vowel_ipa: dict[str, tuple[str, float, float]] = {
         "a": ("ˈæ", 1.2, 0.28),
-        "e": ("ˈɛ", 1.2, 0.28),
+        "e": ("ˈɛh", 1.25, 0.24),
         "i": ("ˈɪ", 1.2, 0.26),
         "o": ("ˈɑː", 1.15, 0.28),
         "u": ("ˈʌ", 1.2, 0.26),
@@ -409,7 +409,14 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
         elif sid == "t":
             clips[sid] = cut_unvoiced_onset("tˈə", 55, 80)
         elif sid == "k":
-            clips[sid] = cut_unvoiced_onset("kˈə", 60, 85)
+            x = synth_ipa("ˈɑːk", length_scale=1.1)
+            lf = _low_freq_env(x)
+            win = int(RATE * 0.01)
+            p = int(lf.argmax())
+            i = p
+            while i < len(lf) and lf[i] > 0.04 * float(lf[p]):
+                i += 1
+            clips[sid] = trim(x[(i + 2) * win :], floor=0.04)[: int(RATE * 0.14)]
         elif sid == "h":
             clips[sid] = cut_unvoiced_onset("hˈɑː", 85, 130, ls=1.2)
         elif sid == "ch":
@@ -424,7 +431,16 @@ def _synth_piper(model_path: Path | None) -> dict[str, np.ndarray]:
             clips[sid] = trim(synth_ipa("dʒə", 1.0))[: int(RATE * 0.15)]
         elif sid in ("w", "y"):
             clips[sid] = trim(synth_ipa(ipa, 1.0))[: int(RATE * 0.14)]
-        elif sid in ("f", "s", "sh", "th"):
+        elif sid == "sh":
+            x = synth_ipa("ˈuːʃːː", length_scale=1.6)
+            lf = _low_freq_env(x)
+            win = int(RATE * 0.01)
+            p = int(lf.argmax())
+            i = p
+            while i < len(lf) and lf[i] > 0.04 * float(lf[p]):
+                i += 1
+            clips[sid] = trim(x[(i + 2) * win :], floor=0.04)[: int(RATE * 0.28)]
+        elif sid in ("f", "s", "th"):
             clips[sid] = cut_unvoiced_fricative(ipa, max_s=0.26)
         elif sid == "l":
             clips[sid] = synth_light_l()
