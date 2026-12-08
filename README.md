@@ -22,7 +22,7 @@ Tap any word to hear it aloud, tap again to hear it slowly, or press and hold to
 ## Features
 
 - **Tap-to-read library (`/reader.html`)**: Works on tablets, phones, and desktops. Includes a built-in **Try a sample story** button so you can test every feature immediately.
-- **Orton-Gillingham Sound-It-Out Hints**: Optional per-book hint ladder that plays individual phonogram sounds and shows syllable division / vowel marks before saying the word. Only words made from patterns the reader has learned receive hints; unknown patterns, names, and irregular red words are spoken straight away.
+- **Orton-Gillingham Sound-It-Out Hints**: Optional per-book hint ladder that plays individual phonogram sounds and shows syllable division / vowel marks before saying the word. Only words made from patterns the reader has learned receive hints; unknown patterns, names, and irregular red words are spoken straight away. See [Sound-It-Out Hints](#sound-it-out-hints-orton-gillingham) for the full list of patterns and how to turn them on and off.
 - **Graphic Novel & Comic Mode**: Detects speech bubbles and caption boxes in page images so readers can tap words right on the artwork.
 - **Snap a Page**: Take a photo of any paper book or e-ink screen from a phone or tablet — in-browser Tesseract.js OCR turns it into tappable words in seconds.
 - **Dyslexia-friendly reading settings**: Includes **OpenDyslexic** and **Atkinson Hyperlegible** fonts, adjustable text size, extra letter/line spacing, voice picker, and speech rate control.
@@ -30,6 +30,186 @@ Tap any word to hear it aloud, tap again to hear it slowly, or press and hold to
 - **Grown-up tools & Reading Report (`/review.html`)**: Protected by press-and-hold or an optional shared PIN. Shows reading sessions, tapped words, phonics pattern insights, and page word-box editing.
 - **Optional Narrator Audio**: Align a DRM-free audiobook with a book so tapped words play the real narrator's voice (`tools/narrator/`).
 - **Privacy-first by design**: OCR runs locally in the browser via Tesseract.js. Books and reading logs stay on your device (IndexedDB) or your own self-hosted server — no accounts, subscriptions, or cloud lock-in.
+
+## Sound-It-Out Hints (Orton-Gillingham)
+
+With hints on, tapping a word plays its sounds first (and, if you like, a second hint) before the word is said. A word only gets hints when every pattern in it has been taught: names, red words (common words that can't be sounded out, like *the* and *said*) and words with an untaught pattern are said straight away, so the reader is never asked to sound out something they haven't learned.
+
+### Turn hints on and tick what has been taught
+
+1. Open a book, press **Aa**, then press and hold **🔒 Grown-up settings** (if a grown-up PIN is set, tap it and type the PIN).
+2. Under **Sound-it-out hints**, tick **In this book, a tapped word gives its sounds first, then the word**. Hints are switched on book by book.
+3. Open **Patterns the reader knows** and tick each pattern as it is taught. Ticking a group's heading ticks everything in it, and ▶ plays a pattern's sound.
+
+The checklist is one list for every book: it is kept on the book server, so every device agrees, with a copy on each device for reading offline. When a new lesson is taught, tick it once and every book with hints on picks it up. After a tap, **Last word tapped** explains why that word did or didn't get hints and offers a **Tick it** button for any pattern it was missing.
+
+| Setting | Choices | Default |
+|---|---|---|
+| Hints before the word is said | **1**: its sounds · **2**: its sounds, then syllables or a slow blend | 2 |
+| Second hint shows the word marked up | C and V under the letters, where it splits (VC/CV), each syllable's type, short or long vowel marks | On |
+| Words used on that card | **Orton-Gillingham**: VC/CV, closed, open, silent e · **Animal names**: rabbit, tiger, camel, lion, turtle; magic e, bossy r · **Wilson**: c, o, v-e, r, d, -le; glued sounds boxed | Orton-Gillingham |
+| Short words glow before they are said | A tap on the next word takes it back | Off |
+
+Nothing is ticked at first, so until patterns are ticked every word is simply said.
+
+<details>
+<summary><b>All 74 supported patterns</b>, in 10 groups, as listed in the checklist</summary>
+
+**Consonants**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| Single consonants | b, d, f, hard c and g, m, s, t… | /mmm/ (one example) |
+| qu | queen | /kw/ |
+| x | box | /ks/ |
+| s says /z/ | is, has, dogs | /zzz/ |
+| Doubled consonants | off, bell, rabbit | /lll/ (one example) |
+
+**Short vowels**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| Short a | cat | /ă/ |
+| Short e | bed | /ĕ/ |
+| Short i | sit | /ĭ/ |
+| Short o | hot | /ŏ/ |
+| Short u | cup | /ŭ/ |
+
+**Consonant digraphs**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| sh | ship | /shh/ |
+| ch | chin | /ch/ |
+| th | thin, this | /th (soft)/ |
+| wh | when | /w/ |
+| ck | duck | /k/ |
+| ng | ring | /ng/ |
+| nk | pink | /ng/ |
+| tch | catch | /ch/ |
+| dge | bridge | /j/ |
+| ph | phone | /fff/ |
+
+**Blends**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| Beginning blends | stop, flag, string | each letter's own sound |
+| Ending blends | hand, jump, best | each letter's own sound |
+
+**Silent e**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| a_e | cake | /ā/ |
+| i_e | bike | /ī/ |
+| o_e | home | /ō/ |
+| u_e | cute, rule | /ū (you)/ |
+| e_e | these | /ē/ |
+| Silent e that leaves the vowel alone | have, horse, dance | each letter's own sound |
+
+**Long vowels and y**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| A vowel at the end of a syllable says its name | me, go, ba-by | /ō/ |
+| Long i or o before two consonants | kind, wild, old, most | /ī/ |
+| y says /ī/ | my, fly | /ī/ |
+| y says /ē/ | happy, funnier | /ē/ |
+| y says /ĭ/ | gym | /ĭ/ |
+
+**Vowel teams**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| ai | rain | /ā/ |
+| ay | play | /ā/ |
+| ee | tree | /ē/ |
+| ea says /ē/ | eat | /ē/ |
+| ea says /ĕ/ | bread | /ĕ/ |
+| oa | boat | /ō/ |
+| oe | toe | /ō/ |
+| ow says /ō/ | snow | /ō/ |
+| ow says /ow/ | cow | /ow/ |
+| ou | out | /ow/ |
+| oo | moon | /oo/ |
+| oo | book | /oo (short)/ |
+| oi | coin | /oy/ |
+| oy | boy | /oy/ |
+| au | haul | /aw/ |
+| aw | saw | /aw/ |
+| ew | new, few | /oo/ |
+| ue, ui | blue, fruit | /oo/ |
+| ie | pie, field | /ī/ |
+| igh | night | /ī/ |
+| ey | key, they | /ē/ |
+| ei, eigh | vein, eight | /ā/ |
+
+**R-controlled vowels**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| ar | car | /ar/ |
+| or, ore, oar | corn, more, board | /or/ |
+| er | her | /er/ |
+| ir | bird | /er/ |
+| ur | turn | /er/ |
+| air, are, ear, eer, ere | hair, care, bear, hear, deer, here | /air/ |
+| or and ear say /er/ | word, earth | /er/ |
+| -or and -ar endings say /er/ | doctor, dollar | /er/ |
+
+**Soft c and g**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| c says /s/ before e, i, y | city, ice | /sss/ |
+| g says /j/ before e, i, y | gem, page | /j/ |
+
+**More sounds and endings**
+
+| Pattern | Examples | Hint plays |
+|---|---|---|
+| Schwa: a weak vowel says /uh/ | about, lemon | /uh (schwa)/ |
+| a says /aw/ before l or after w | ball, talk, want | /aw/ |
+| Consonant-le | table, little | each letter's own sound |
+| -ed endings | jumped, played, wanted | each letter's own sound |
+| -tion, -sion, -cial, -ture | nation, special, picture | each letter's own sound |
+| ch says /k/ | school | /k/ |
+| Silent letters: kn, wr, mb, gn, gu | knee, write, lamb | each letter's own sound |
+| augh, ough | caught, bought, though | /aw/ |
+| Contractions and 's | can't, it's | each letter's own sound |
+
+</details>
+
+<details>
+<summary><b>The 47 sounds</b> the hints play</summary>
+
+**Consonant sounds**
+
+| Sound | As in | Sound | As in | Sound | As in | Sound | As in |
+|---|---|---|---|---|---|---|---|
+| /b/ | bat | /d/ | dog | /fff/ | fan | /g/ | go |
+| /h/ | hat | /j/ | jam | /k/ | kit | /lll/ | leg |
+| /mmm/ | man | /nnn/ | net | /p/ | pig | /rrr/ | red |
+| /sss/ | sun | /t/ | top | /vvv/ | van | /w/ | wet |
+| /y/ | yes | /zzz/ | zip | /ch/ | chin | /shh/ | ship |
+| /th (soft)/ | thin | /th (buzzing)/ | this | /zh/ | treasure | /ng/ | ring |
+| /ks/ | box | /kw/ | queen |  |  |  |  |
+
+**Vowel sounds**
+
+| Sound | As in | Sound | As in | Sound | As in | Sound | As in |
+|---|---|---|---|---|---|---|---|
+| /ă/ | cat | /ĕ/ | bed | /ĭ/ | sit | /ŏ/ | hot |
+| /ŭ/ | cup | /ā/ | cake | /ē/ | tree | /ī/ | bike |
+| /ō/ | home | /ū (you)/ | cute | /oo/ | moon | /oo (short)/ | book |
+| /aw/ | saw | /ow/ | cow | /oy/ | boy | /uh (schwa)/ | about |
+| /er/ | her | /ar/ | car | /or/ | corn | /air/ | hair |
+| /ear/ | hear |  |  |  |  |  |  |
+
+Hear every sound inside 21 common words, or try any word against your ticked patterns, on the **Sound-It-Out Tester** (`/sounds.html`). The built-in sounds are computer-made stand-ins; see [Custom Phonogram Recordings](#custom-phonogram-recordings) to use your own voice.
+
+</details>
 
 ## Quick Start (Docker Compose)
 
