@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Fixed bug reports whose cause was not the page read itself (see pages.test.ts for those).
- * One `it` per issue, named "#N ...". How to add one: test/regressions/README.md.
+ * Regression tests for app logic (reading, re-reading, speech, hints, and grown-up controls).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { unionBox, type Bubble, type LineBox, type WordBox } from "../../src/lib/bubbles";
@@ -20,7 +19,10 @@ import { readFileSync } from "node:fs";
 
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("fixed bug reports (app logic)", () => {
   it("Rename not working: renaming a book changes only its title on the book server", async () => {
@@ -317,7 +319,7 @@ describe("fixed bug reports (app logic)", () => {
 
   it("Re-read pages: a request the network drops is tried again, and the book records when it was re-read", async () => {
     // A book of over 1,500 pages stopped an hour in on one "Failed to fetch" and saved nothing.
-    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true, advanceTimeDelta: 1000 });
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
     const pages = [0, 1, 2].map((i) => ({ src: `/api/books/b2/pages/${i + 1}`, width: 10, height: 10, bubbles: [] as Bubble[] }));
     const onServer = { id: "b2", title: "Part 2", kind: "pages", version: 3, pageRev: 1, pages: pages.map(({ width, height }) => ({ width, height, bubbles: [] })) };
     let dropped = 0;
@@ -339,7 +341,9 @@ describe("fixed bug reports (app logic)", () => {
     const before = Date.now();
     let result;
     try {
-      result = await rereadBook(book, async (images) => images.map(() => ({ bubbles: [], width: 10, height: 10, text: "", confidence: 90 }) as never));
+      const pending = rereadBook(book, async (images) => images.map(() => ({ bubbles: [], width: 10, height: 10, text: "", confidence: 90 }) as never));
+      await vi.runAllTimersAsync();
+      result = await pending;
     } finally {
       vi.useRealTimers();
     }
