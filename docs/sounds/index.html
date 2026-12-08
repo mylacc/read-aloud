@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<!-- Written by scripts/readme_phonics.py from src/lib/phonics.ts and public/phonograms: do not edit by hand. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read Aloud: the 47 phonogram sounds</title>
+<style>
+  :root { color-scheme: light dark; --line: #8888; }
+  body { font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5em; margin: 0 0 .3em; }
+  h2 { font-size: 1.15em; margin: 1.6em 0 .4em; }
+  p { margin: .4em 0; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td.say { font-weight: 600; white-space: nowrap; }
+  button { font: inherit; min-width: 7.5em; padding: 6px 12px; border: 2px solid currentColor; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+  button.playing { border-style: dashed; }
+  tr:target td { outline: 2px dashed currentColor; outline-offset: -2px; }
+  tr:target td.say::before { content: "→ "; }
+</style>
+</head>
+<body>
+  <h1>The 47 phonogram sounds</h1>
+  <p>The sounds behind <a href="https://github.com/mylacc/read-aloud">Read Aloud</a>'s Orton-Gillingham sound-it-out hints. Tap ▶ to hear one.</p>
+  <p>These are the built-in computer-made samples (Piper TTS, <code>en_US-lessac-high</code>). A grown-up can record their own voice in the app to replace them.</p>
+  <h2>Consonant sounds</h2>
+  <table>
+    <thead><tr><th>Sound</th><th>As in</th><th>Hear it</th></tr></thead>
+    <tbody>
+      <tr id="b"><td class="say">/b/</td><td>bat</td><td><button type="button" data-src="b.mp3" aria-label="Play /b/ as in bat"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="d"><td class="say">/d/</td><td>dog</td><td><button type="button" data-src="d.mp3" aria-label="Play /d/ as in dog"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="f"><td class="say">/fff/</td><td>fan</td><td><button type="button" data-src="f.mp3" aria-label="Play /fff/ as in fan"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="g"><td class="say">/g/</td><td>go</td><td><button type="button" data-src="g.mp3" aria-label="Play /g/ as in go"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="h"><td class="say">/h/</td><td>hat</td><td><button type="button" data-src="h.mp3" aria-label="Play /h/ as in hat"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="j"><td class="say">/j/</td><td>jam</td><td><button type="button" data-src="j.mp3" aria-label="Play /j/ as in jam"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="k"><td class="say">/k/</td><td>kit</td><td><button type="button" data-src="k.mp3" aria-label="Play /k/ as in kit"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="l"><td class="say">/lll/</td><td>leg</td><td><button type="button" data-src="l.mp3" aria-label="Play /lll/ as in leg"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="m"><td class="say">/mmm/</td><td>man</td><td><button type="button" data-src="m.mp3" aria-label="Play /mmm/ as in man"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="n"><td class="say">/nnn/</td><td>net</td><td><button type="button" data-src="n.mp3" aria-label="Play /nnn/ as in net"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="p"><td class="say">/p/</td><td>pig</td><td><button type="button" data-src="p.mp3" aria-label="Play /p/ as in pig"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="r"><td class="say">/rrr/</td><td>red</td><td><button type="button" data-src="r.mp3" aria-label="Play /rrr/ as in red"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="s"><td class="say">/sss/</td><td>sun</td><td><button type="button" data-src="s.mp3" aria-label="Play /sss/ as in sun"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="t"><td class="say">/t/</td><td>top</td><td><button type="button" data-src="t.mp3" aria-label="Play /t/ as in top"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="v"><td class="say">/vvv/</td><td>van</td><td><button type="button" data-src="v.mp3" aria-label="Play /vvv/ as in van"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="w"><td class="say">/w/</td><td>wet</td><td><button type="button" data-src="w.mp3" aria-label="Play /w/ as in wet"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="y"><td class="say">/y/</td><td>yes</td><td><button type="button" data-src="y.mp3" aria-label="Play /y/ as in yes"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="z"><td class="say">/zzz/</td><td>zip</td><td><button type="button" data-src="z.mp3" aria-label="Play /zzz/ as in zip"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ch"><td class="say">/ch/</td><td>chin</td><td><button type="button" data-src="ch.mp3" aria-label="Play /ch/ as in chin"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="sh"><td class="say">/shh/</td><td>ship</td><td><button type="button" data-src="sh.mp3" aria-label="Play /shh/ as in ship"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="th"><td class="say">/th/ (soft)</td><td>thin</td><td><button type="button" data-src="th.mp3" aria-label="Play /th/ (soft) as in thin"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="dh"><td class="say">/th/ (buzzing)</td><td>this</td><td><button type="button" data-src="dh.mp3" aria-label="Play /th/ (buzzing) as in this"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="zh"><td class="say">/zh/</td><td>treasure</td><td><button type="button" data-src="zh.mp3" aria-label="Play /zh/ as in treasure"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ng"><td class="say">/ng/</td><td>ring</td><td><button type="button" data-src="ng.mp3" aria-label="Play /ng/ as in ring"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ks"><td class="say">/ks/</td><td>box</td><td><button type="button" data-src="ks.mp3" aria-label="Play /ks/ as in box"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="kw"><td class="say">/kw/</td><td>queen</td><td><button type="button" data-src="kw.mp3" aria-label="Play /kw/ as in queen"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+    </tbody>
+  </table>
+  <h2>Vowel sounds</h2>
+  <table>
+    <thead><tr><th>Sound</th><th>As in</th><th>Hear it</th></tr></thead>
+    <tbody>
+      <tr id="a"><td class="say">/ă/</td><td>cat</td><td><button type="button" data-src="a.mp3" aria-label="Play /ă/ as in cat"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="e"><td class="say">/ĕ/</td><td>bed</td><td><button type="button" data-src="e.mp3" aria-label="Play /ĕ/ as in bed"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="i"><td class="say">/ĭ/</td><td>sit</td><td><button type="button" data-src="i.mp3" aria-label="Play /ĭ/ as in sit"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="o"><td class="say">/ŏ/</td><td>hot</td><td><button type="button" data-src="o.mp3" aria-label="Play /ŏ/ as in hot"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="u"><td class="say">/ŭ/</td><td>cup</td><td><button type="button" data-src="u.mp3" aria-label="Play /ŭ/ as in cup"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ay"><td class="say">/ā/</td><td>cake</td><td><button type="button" data-src="ay.mp3" aria-label="Play /ā/ as in cake"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ee"><td class="say">/ē/</td><td>tree</td><td><button type="button" data-src="ee.mp3" aria-label="Play /ē/ as in tree"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ie"><td class="say">/ī/</td><td>bike</td><td><button type="button" data-src="ie.mp3" aria-label="Play /ī/ as in bike"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="oe"><td class="say">/ō/</td><td>home</td><td><button type="button" data-src="oe.mp3" aria-label="Play /ō/ as in home"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="yoo"><td class="say">/ū/ (you)</td><td>cute</td><td><button type="button" data-src="yoo.mp3" aria-label="Play /ū/ (you) as in cute"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="oo"><td class="say">/oo/</td><td>moon</td><td><button type="button" data-src="oo.mp3" aria-label="Play /oo/ as in moon"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="uu"><td class="say">/oo/ (short)</td><td>book</td><td><button type="button" data-src="uu.mp3" aria-label="Play /oo/ (short) as in book"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="aw"><td class="say">/aw/</td><td>saw</td><td><button type="button" data-src="aw.mp3" aria-label="Play /aw/ as in saw"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ow"><td class="say">/ow/</td><td>cow</td><td><button type="button" data-src="ow.mp3" aria-label="Play /ow/ as in cow"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="oy"><td class="say">/oy/</td><td>boy</td><td><button type="button" data-src="oy.mp3" aria-label="Play /oy/ as in boy"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="uh"><td class="say">/uh/ (schwa)</td><td>about</td><td><button type="button" data-src="uh.mp3" aria-label="Play /uh/ (schwa) as in about"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="er"><td class="say">/er/</td><td>her</td><td><button type="button" data-src="er.mp3" aria-label="Play /er/ as in her"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ar"><td class="say">/ar/</td><td>car</td><td><button type="button" data-src="ar.mp3" aria-label="Play /ar/ as in car"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="or"><td class="say">/or/</td><td>corn</td><td><button type="button" data-src="or.mp3" aria-label="Play /or/ as in corn"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="air"><td class="say">/air/</td><td>hair</td><td><button type="button" data-src="air.mp3" aria-label="Play /air/ as in hair"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+      <tr id="ear"><td class="say">/ear/</td><td>hear</td><td><button type="button" data-src="ear.mp3" aria-label="Play /ear/ as in hear"><span class="icon" aria-hidden="true">▶</span> <span class="label">Play</span></button></td></tr>
+    </tbody>
+  </table>
+<script>
+  let current = null;
+  function reset(btn) { btn.classList.remove("playing"); btn.querySelector(".icon").textContent = "▶"; btn.querySelector(".label").textContent = "Play"; }
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-src]");
+    if (!btn) return;
+    if (current) { current.audio.pause(); reset(current.btn); if (current.btn === btn) { current = null; return; } }
+    const audio = new Audio(btn.dataset.src);
+    current = { audio, btn };
+    btn.classList.add("playing"); btn.querySelector(".icon").textContent = "■"; btn.querySelector(".label").textContent = "Playing";
+    audio.onended = () => { reset(btn); if (current && current.btn === btn) current = null; };
+    audio.play().catch(() => { reset(btn); btn.querySelector(".label").textContent = "Can't play"; });
+  });
+  // Opened from the README at one sound: bring its row into view and focus its button.
+  // (After load: the browser's own jump to the row comes after this script and would take the focus back.)
+  addEventListener("load", () => setTimeout(() => {
+    const row = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (row) row.querySelector("button").focus({ preventScroll: true });
+  }, 0));
+</script>
+</body>
+</html>

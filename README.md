@@ -187,64 +187,64 @@ Nothing is ticked at first, so until patterns are ticked every word is simply sa
 <details>
 <summary><b>The 47 sounds</b> the hints play, with a sample of each</summary>
 
-Each ▶ Play link opens that sound from the built-in pack (computer-made with Piper) in your browser's audio player.
+🔊 **[Open the sound board](https://mylacc.github.io/read-aloud/sounds/)**: every sound plays in place with one tap. GitHub can't play audio inside a README, so each ▶ Play below opens the board at that sound. The samples are the built-in pack's computer-made Piper voice.
 
 **Consonant sounds**
 
 | Sound | As in | Hear it |
 |---|---|---|
-| /b/ | bat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/b.mp3) |
-| /d/ | dog | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/d.mp3) |
-| /fff/ | fan | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/f.mp3) |
-| /g/ | go | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/g.mp3) |
-| /h/ | hat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/h.mp3) |
-| /j/ | jam | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/j.mp3) |
-| /k/ | kit | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/k.mp3) |
-| /lll/ | leg | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/l.mp3) |
-| /mmm/ | man | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/m.mp3) |
-| /nnn/ | net | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/n.mp3) |
-| /p/ | pig | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/p.mp3) |
-| /rrr/ | red | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/r.mp3) |
-| /sss/ | sun | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/s.mp3) |
-| /t/ | top | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/t.mp3) |
-| /vvv/ | van | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/v.mp3) |
-| /w/ | wet | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/w.mp3) |
-| /y/ | yes | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/y.mp3) |
-| /zzz/ | zip | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/z.mp3) |
-| /ch/ | chin | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ch.mp3) |
-| /shh/ | ship | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/sh.mp3) |
-| /th/ (soft) | thin | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/th.mp3) |
-| /th/ (buzzing) | this | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/dh.mp3) |
-| /zh/ | treasure | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/zh.mp3) |
-| /ng/ | ring | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ng.mp3) |
-| /ks/ | box | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ks.mp3) |
-| /kw/ | queen | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/kw.mp3) |
+| /b/ | bat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#b) |
+| /d/ | dog | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#d) |
+| /fff/ | fan | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#f) |
+| /g/ | go | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#g) |
+| /h/ | hat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#h) |
+| /j/ | jam | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#j) |
+| /k/ | kit | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#k) |
+| /lll/ | leg | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#l) |
+| /mmm/ | man | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#m) |
+| /nnn/ | net | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#n) |
+| /p/ | pig | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#p) |
+| /rrr/ | red | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#r) |
+| /sss/ | sun | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#s) |
+| /t/ | top | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#t) |
+| /vvv/ | van | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#v) |
+| /w/ | wet | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#w) |
+| /y/ | yes | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#y) |
+| /zzz/ | zip | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#z) |
+| /ch/ | chin | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ch) |
+| /shh/ | ship | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#sh) |
+| /th/ (soft) | thin | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#th) |
+| /th/ (buzzing) | this | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#dh) |
+| /zh/ | treasure | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#zh) |
+| /ng/ | ring | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ng) |
+| /ks/ | box | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ks) |
+| /kw/ | queen | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#kw) |
 
 **Vowel sounds**
 
 | Sound | As in | Hear it |
 |---|---|---|
-| /ă/ | cat | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/a.mp3) |
-| /ĕ/ | bed | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/e.mp3) |
-| /ĭ/ | sit | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/i.mp3) |
-| /ŏ/ | hot | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/o.mp3) |
-| /ŭ/ | cup | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/u.mp3) |
-| /ā/ | cake | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ay.mp3) |
-| /ē/ | tree | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ee.mp3) |
-| /ī/ | bike | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ie.mp3) |
-| /ō/ | home | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oe.mp3) |
-| /ū/ (you) | cute | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/yoo.mp3) |
-| /oo/ | moon | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oo.mp3) |
-| /oo/ (short) | book | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/uu.mp3) |
-| /aw/ | saw | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/aw.mp3) |
-| /ow/ | cow | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ow.mp3) |
-| /oy/ | boy | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/oy.mp3) |
-| /uh/ (schwa) | about | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/uh.mp3) |
-| /er/ | her | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/er.mp3) |
-| /ar/ | car | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ar.mp3) |
-| /or/ | corn | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/or.mp3) |
-| /air/ | hair | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/air.mp3) |
-| /ear/ | hear | [▶ Play](https://cdn.jsdelivr.net/gh/mylacc/read-aloud@main/docs/sounds/ear.mp3) |
+| /ă/ | cat | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#a) |
+| /ĕ/ | bed | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#e) |
+| /ĭ/ | sit | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#i) |
+| /ŏ/ | hot | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#o) |
+| /ŭ/ | cup | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#u) |
+| /ā/ | cake | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ay) |
+| /ē/ | tree | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ee) |
+| /ī/ | bike | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ie) |
+| /ō/ | home | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oe) |
+| /ū/ (you) | cute | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#yoo) |
+| /oo/ | moon | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oo) |
+| /oo/ (short) | book | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#uu) |
+| /aw/ | saw | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#aw) |
+| /ow/ | cow | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ow) |
+| /oy/ | boy | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#oy) |
+| /uh/ (schwa) | about | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#uh) |
+| /er/ | her | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#er) |
+| /ar/ | car | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ar) |
+| /or/ | corn | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#or) |
+| /air/ | hair | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#air) |
+| /ear/ | hear | [▶ Play](https://mylacc.github.io/read-aloud/sounds/#ear) |
 
 Hear every sound inside 21 common words, or try any word against your ticked patterns, on the **Sound-It-Out Tester** (`/sounds.html`). The built-in sounds are computer-made stand-ins; see [Custom Phonogram Recordings](#custom-phonogram-recordings) to use your own voice.
 
