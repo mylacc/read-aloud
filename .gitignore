@@ -6,3 +6,7 @@ data/
 .vitest/
 __pycache__/
 *.pyc
+public/tessdata/
+tools/ocr-train/work/
+tools/vision-ocr/vision-ocr
+tools/vision-ocr/custom-words.local.txt

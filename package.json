@@ -13,6 +13,8 @@
     "typecheck": "tsc",
     "test:server": "python3 -m unittest server/test_server.py",
     "test:narrator": "python3 -m unittest tools/narrator/test_regressions.py",
+    "vision:build": "swiftc -O tools/vision-ocr/vision-ocr.swift -o tools/vision-ocr/vision-ocr -framework Vision -framework ImageIO -framework Foundation",
+    "vision:serve": "npm run vision:build && tools/vision-ocr/vision-ocr --serve 127.0.0.1:8098",
     "deploy": "npm run build && $(command -v /opt/homebrew/bin/python3 || command -v python3) deploy/sync_to_server.py"
   },
   "dependencies": {

@@ -55,7 +55,28 @@ export function makeSplitWord(common: Set<string>, isWord?: IsWord): SplitWord {
       }
     }
     const end = best[core.length];
-    if (!end || end.n < 2 || end.n > 4) return null;
+    if (!end || end.n < 2 || end.n > 4) {
+      // Fallback for tight kerning of a function word + longer dictionary word ("SMASHIT" → "SMASH IT",
+      // "THEPROFESSOR" → "THE PROFESSOR") when the joined token is not itself a word.
+      // Exclude short trailing prepositions (-ON, -IN, -AT, -IS, -TO, -OF) that collide with proper names.
+      if (isWord && !isWord(core)) {
+        const lo = core.toLowerCase();
+        const prefixFns = ["the", "and", "for", "not", "you", "our", "his", "her", "are", "was", "with", "from", "into", "this", "that"];
+        const suffixFns = ["the", "and", "for", "not", "you", "our", "his", "her", "with", "from", "into", "this", "that", "it"];
+        for (const fn of prefixFns) {
+          if (lo.startsWith(fn) && lo.length - fn.length >= 4 && isWord(lo.slice(fn.length))) {
+            return [core.slice(0, fn.length), core.slice(fn.length)];
+          }
+        }
+        for (const fn of suffixFns) {
+          const minRest = fn.length <= 2 ? 5 : 4;
+          if (lo.endsWith(fn) && lo.length - fn.length >= minRest && isWord(lo.slice(0, -fn.length))) {
+            return [core.slice(0, -fn.length), core.slice(-fn.length)];
+          }
+        }
+      }
+      return null;
+    }
     const parts: string[] = [];
     for (let i = core.length; i > 0; i = best[i].from) parts.unshift(core.slice(best[i].from, i));
     // "I"/"A" begin or sit inside a phrase ("A MAGIC", "BUT I DIDN'T"); trailing, doubled or in a
@@ -230,6 +251,17 @@ export function parenAsW(text: string, isWord: IsWord): string | null {
 }
 
 /**
+ * A capital U whose left stroke is short, read as J, in a word in capitals that isn't one while
+ * the same word with each J a U is ("BJT" for "BUT", "HRJMPH" for "HRUMPH"). Null otherwise.
+ */
+export function jAsU(text: string, isWord: IsWord): string | null {
+  const m = text.match(/^([^\p{L}\p{N}]*)(\p{Lu}*J\p{Lu}*)([^\p{L}\p{N}]*)$/u);
+  if (!m || m[2].length < 3 || isWord(m[2])) return null;
+  const u = m[2].replace(/J/g, "U");
+  return isWord(u) ? m[1] + u + m[3] : null;
+}
+
+/**
  * The same bare-bar capital I, read as a small l instead of "|": Tesseract does that when
  * the bar hangs off other marks ("l...l was just trying" for "I...I", "Um...l don't") or
  * starts a word ("lzzy" for "Izzy", "lt's"). Three shapes, each of which no English word has:
@@ -285,7 +317,7 @@ function rForA(core: string): string[] {
 /**
  * Real but rare words that, in A-as-R lettering, are the A word misread: "RS" for "AS", "DRYS"
  * for "DAYS" (read "PRYS", its P mended to D before the page showed its A's read as R),
- * "RASHES" for "ASHES", "HERD" for "HEAD", "HAVES" for "ATLAS" (read "HRVES").
+ * "RASHES" for "ASHES", "HERD" for "HEAD", "FAVES" for "FADES" (read "FRVES").
  * Not every swap to a commoner word: "LORD" is no "LOAD".
  */
 const RARE_R_FOR_A = new Map([["RS", "AS"], ["WRIT", "WAIT"], ["HRS", "HAS"], ["DRYS", "DAYS"], ["RASHES", "ASHES"], ["HERD", "HEAD"], ["FAVES", "FADES"]]);
@@ -306,7 +338,7 @@ export function rareRForA(text: string): string | null {
  * "INSTERY"); or, when none does, one that also needs a single repair
  * of the lettering's other slips ("VETONRTE" -> "DETONATE"). Null when no such word, or more than
  * one with the fewest changes, comes out. A rare word it comes to is mended on (RARE_R_FOR_A:
- * "HRVES" -> "HAVES" -> "ATLAS").
+ * "FRVES" -> "FAVES" -> "FADES").
  */
 export function swapRA(text: string, isWord: IsWord): string | null {
   const m = text.match(/^([^\p{L}]*)(\p{Lu}[\p{Lu}'’-]*)([^\p{L}]*)$/u);
@@ -382,7 +414,7 @@ const RARE_P_FOR_D = new Map(
 
 /**
  * "PARE" → "DARE" for a word in RARE_P_FOR_D, keeping punctuation; null otherwise.
- * After "TO", "PIE" is a verb, so it's "DIE" ("WISH FOR YOU TO PIE").
+ * After "TO", "PIE" is a verb, so it's "DIE" ("TOO EARLY TO PIE").
  */
 export function rareDReadAsP(text: string, prev = ""): string | null {
   const m = text.match(/^([^\p{L}]*)(\p{Lu}+)([^\p{L}]*)$/u);
@@ -392,7 +424,22 @@ export function rareDReadAsP(text: string, prev = ""): string | null {
 }
 
 /**
- * "YOU PARED TO RELEASE MY PRISONER": "pared to" + a verb is "dared to" on any
+ * A bold D read as P in a set phrase, making another real word ("LUCKY PUCK" → "LUCKY DUCK").
+ * After the phrase's first word, on a page lettered in capitals, return the D word.
+ */
+const PHRASE_P_FOR_D = new Map([
+  ["lucky", ["puck", "duck"]],
+  ["sitting", ["puck", "duck"]],
+  ["odd", ["puck", "duck"]],
+]);
+export function phrasePForD(text: string, prev = ""): string | null {
+  const m = text.match(/^([^\p{L}]*)(\p{Lu}+)([^\p{L}]*)$/u);
+  const pair = m && PHRASE_P_FOR_D.get(prev.replace(/[^\p{L}]/gu, "").toLowerCase());
+  return pair && m[2].toLowerCase() === pair[0] ? m[1] + pair[1].toUpperCase() + m[3] : null;
+}
+
+/**
+ * "YOU PARED TO CROSS THE BRIDGE": "pared to" + a verb is "dared to" on any
  * page, whatever its lettering; nobody pares to do something.
  */
 export function paredTo(text: string, next = ""): string | null {
@@ -410,8 +457,8 @@ export function paredTo(text: string, next = ""): string | null {
  * if only one pair does. Names and other non-words no such swap makes a word of stay as read.
  *
  * A long word the dictionary lacks is often a front part plus a word it has: "flycatching"
- * (fly + catching), "Thermokinetics" (thermo + kinetic + s), read "flycatehing" and
- * "Thermokineties". When no
+ * (fly + catching), "Hydrodynamics" (hydro + dynamic + s), read "flycatehing" and
+ * "Hydrodynamies". When no
  * swap makes a whole word, one that makes the word end in a dictionary word of five or more
  * letters (or one plus s) is taken, with the swapped letter inside that word, not its first
  * letter: a swap at the seam builds a word out of nothing ("chaperone" is not "chap" + "crone").

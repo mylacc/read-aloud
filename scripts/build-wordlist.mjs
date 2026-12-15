@@ -15,7 +15,7 @@ for (const level of [10, 20, 35, 40, 50]) {
   }
 }
 // Common comic interjections and informal contractions that SCOWL leaves out.
-for (const w of "hmm hmmm er erm uh huh mm ok okay yay nope yup gotta gonna wanna kinda oughta whoa wow ugh oops grr aww ow sis widget widgets bestie besties fellas baddie baddies payback".split(" ")) words.add(w);
+for (const w of "hmm hmmm er erm uh huh mm ok okay yay nope yup gotta gonna wanna kinda oughta whoa wow ugh oops grr aww ow sis widget widgets bestie besties fellas baddie baddies payback hrumph harrumph".split(" ")) words.add(w);
 const out = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "public", "words.txt");
 fs.writeFileSync(out, [...words].sort().join("\n") + "\n");
 // The most common words (SCOWL level 10): the only pieces a run-together word is split into

@@ -8,11 +8,14 @@ import {
   plausibleBox,
   readingOrder,
   splitLinesAtGaps,
+  trimWordOverlaps,
   unionBox,
   type Box, type Bubble, type LineBox, type WordBox } from "./bubbles";
-import { detectBubbles, dilate, lightTextToDark, type BubbleRegion } from "./comic";
+import { detectBubbles, dilate, lightTextToDark, stretchPaleInk, type BubbleRegion } from "./comic";
+import { loadBigrams, rescoreWordsWithBigrams } from "./bigrams";
+import { applyBookGlossary } from "./glossary";
 import type { PageCoverage } from "./coverage";
-import { barAsI, paredTo, commonerWord, correctWord, parenAsW, ellAsI, illAsIll, loadCommonWords, loadDictionary, loadSplitWord, rareDReadAsP, rareRForA, restoreApostrophe, romanThree, showsAReadAsR, showsDReadAsP, slantAsSlash, soAsFifty, swapCE, swapHN, swapOA, swapRA, swapRNM, digitsAsLetters, type IsWord } from "./dictionary";
+import { barAsI, paredTo, phrasePForD, commonerWord, correctWord, parenAsW, ellAsI, illAsIll, loadCommonWords, loadDictionary, loadSplitWord, rareDReadAsP, rareRForA, restoreApostrophe, romanThree, showsAReadAsR, showsDReadAsP, slantAsSlash, soAsFifty, swapCE, swapHN, swapOA, swapRA, swapRNM, digitsAsLetters, jAsU, type IsWord } from "./dictionary";
 import {
   claimWords,
   findBullets,
@@ -23,6 +26,7 @@ import {
   inkMap,
   placeRegions,
   joinWrapped,
+  withoutNested,
   withoutRegions,
   type Grid,
   type PageFigure,
@@ -32,6 +36,7 @@ import {
 import { isPageNumberLine } from "./cleanup";
 import { linesToText } from "./layout";
 import { contentBox } from "./snap";
+import type { PreparedPage } from "./staticink";
 
 export interface OcrPageResult {
   index: number;
@@ -75,6 +80,8 @@ export interface OcrOptions {
   onWorkerReady?: (ready: number, total: number) => void;
   onPage?: (result: OcrPageResult, done: number, total: number) => void;
   signal?: AbortSignal;
+  /** Book pages: take a reading app's toolbars out of a page before it is read (see staticink.ts). */
+  prepare?: (img: Blob, index: number) => Promise<PreparedPage | null>;
 }
 
 /** A store of Tesseract reads that checking tools put on globalThis.__ocrCache (see Pool.recognize). */
@@ -108,17 +115,21 @@ function slimPage(p: Page): Page {
   } as unknown as Page;
 }
 
+type PoolWorkerOpts = { langPath?: string; cachePath?: string; workerPath?: string; corePath?: string; workerBlobURL?: boolean };
+
 /** A small pool of Tesseract workers where each job can choose its page segmentation mode. */
 class Pool {
   private idle: { worker: Worker; psm: string }[] = [];
   private waiting: ((w: { worker: Worker; psm: string }) => void)[] = [];
   private all: Worker[] = [];
 
-  async start(n: number, langs: string, onReady?: (r: number, n: number) => void): Promise<void> {
+  constructor(private readonly cacheTag = "") {}
+
+  async start(n: number, langs: string, onReady?: (r: number, n: number) => void, workerOpts?: PoolWorkerOpts): Promise<void> {
     let ready = 0;
     await Promise.all(
       Array.from({ length: n }, async () => {
-        const worker = await createWorker(langs, 1);
+        const worker = workerOpts ? await createWorker(langs, 1, workerOpts) : await createWorker(langs, 1);
         this.all.push(worker);
         // A new worker's page mode is tesseract.js's default (single block), not AUTO:
         // leave it unknown so the first job sets its own. Assuming AUTO made a whole-page
@@ -136,31 +147,32 @@ class Pool {
     else this.idle.push(w);
   }
 
-  async recognize(image: Blob, psm: string): Promise<Page> {
+  async recognize(image: Blob, psm: string, tessOpts?: Record<string, string | number | boolean>): Promise<Page> {
     // Checking tools only (never set in the app): reads kept by the exact image and mode, so a
     // whole-library check re-runs the rules on the same reads instead of reading every page again.
     const cache = (globalThis as { __ocrCache?: OcrCache }).__ocrCache;
     if (cache) {
-      const key = `${psm}-${await sha256(image)}`;
+      const extra = tessOpts ? "-" + Object.entries(tessOpts).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(",") : "";
+      const key = `${this.cacheTag}${psm}${extra}-${await sha256(image)}`;
       const hit = await cache.get(key);
       if (hit) return hit;
       // The kept form, so a first run and a cached run see the very same read.
-      const data = slimPage(await this.read(image, psm));
+      const data = slimPage(await this.read(image, psm, tessOpts));
       await cache.put(key, data);
       return data;
     }
-    return this.read(image, psm);
+    return this.read(image, psm, tessOpts);
   }
 
   private later: (() => Promise<void>) | null = null;
 
   /** Start the workers on the first read that needs one. */
-  startLater(n: number, langs: string): void {
+  startLater(n: number, langs: string, workerOpts?: PoolWorkerOpts): void {
     let started: Promise<void> | null = null;
-    this.later = () => (started ??= this.start(n, langs));
+    this.later = () => (started ??= this.start(n, langs, undefined, workerOpts));
   }
 
-  private async read(image: Blob, psm: string): Promise<Page> {
+  private async read(image: Blob, psm: string, tessOpts?: Record<string, string | number | boolean>): Promise<Page> {
     if (this.later) await this.later();
     const w = this.idle.pop() ?? (await new Promise<{ worker: Worker; psm: string }>((r) => this.waiting.push(r)));
     try {
@@ -168,7 +180,7 @@ class Pool {
         await w.worker.setParameters({ tessedit_pageseg_mode: psm as PSM });
         w.psm = psm;
       }
-      const { data } = await w.worker.recognize(image, {}, { text: true, blocks: true });
+      const { data } = await w.worker.recognize(image, (tessOpts ?? {}) as Record<string, never>, { text: true, blocks: true });
       return data;
     } finally {
       this.release(w);
@@ -182,7 +194,7 @@ class Pool {
 }
 
 /** How much of a's box lies in b's (pixels). */
-function within(a: WordBox, b: WordBox): number {
+function within(a: Box, b: Box): number {
   return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
 }
 
@@ -198,7 +210,7 @@ function overlap(a: WordBox, b: WordBox): number {
  * Merge two OCR reads of the same bubble. Where both found a word in the
  * same place but disagree, prefer a real word over a non-word, then the more
  * confident read. Words only the second read found are added when they are
- * real words or read confidently ("INTO...UM...BARFING" is not in the word list),
+ * real words or read confidently ("WAIT...UM...MAYBE" is not in the word list),
  * or when `sure` says so (read the same way by several reads).
  */
 export function mergeReads(primary: LineBox[], other: LineBox[], isWord: IsWord, sure: (w: WordBox) => boolean = () => false, caps = false): LineBox[] {
@@ -396,6 +408,13 @@ export type FoundBubble = BubbleRegion & { frame: Frame };
  */
 export function findBubbles(bmp: ImageBitmap, box = contentBox(bmp, 4)): FoundBubble[] {
   const found: FoundBubble[] = [];
+  type Rect = { x0: number; y0: number; x1: number; y1: number };
+  const boxArea = (a: Rect) => Math.max(0, a.x1 - a.x0) * Math.max(0, a.y1 - a.y0);
+  /** How much of a lies inside b. */
+  const covered = (a: Rect, b: Rect) =>
+    (Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0))) / Math.max(1, boxArea(a));
+  /** Found by its pale lettering on a coloured fill (not a traced black box or a grey balloon). */
+  const isLettering = (r: BubbleRegion) => !!r.inverted && !r.blackFill && !r.greyFill;
   const pageBox = (r: FoundBubble) => ({
     x0: r.x0 / r.frame.ds + r.frame.ox,
     y0: r.y0 / r.frame.ds + r.frame.oy,
@@ -425,6 +444,20 @@ export function findBubbles(bmp: ImageBitmap, box = contentBox(bmp, 4)): FoundBu
       // Found at the first size only by its lettering on black, and here as a whole black box:
       // the box is the better crop (caption, its "Focus." clipped to "Foc").
       if (same.length && !f.blackFill && !f.greyFill && same.every((k) => k.blackFill || k.greyFill)) {
+        for (const k of same) found.splice(found.indexOf(k), 1);
+        found.push(f);
+        continue;
+      }
+      // Pale lettering on a coloured box is found letter by letter. At the first size thin letters
+      // break into specks too small to count, so a box's lettering can come apart at a gap they
+      // leave (read as two halves with interleaved lines or clipped edges). Found here whole,
+      // holding nearly all of each piece and little else, the whole box takes their place when the
+      // pieces are few, apart, and together fill most of the space they span.
+      const pieces = same.map(pageBox);
+      const union = pieces.reduce((u, k) => ({ x0: Math.min(u.x0, k.x0), y0: Math.min(u.y0, k.y0), x1: Math.max(u.x1, k.x1), y1: Math.max(u.y1, k.y1) }), pieces[0] ?? b);
+      const apart = pieces.every((k, i) => pieces.every((o, j) => j <= i || covered(k, o) + covered(o, k) < 0.2));
+      const fill = pieces.reduce((s, k) => s + boxArea(k), 0) / Math.max(1, boxArea(union));
+      if (same.length > 1 && same.length <= 3 && apart && fill >= 0.6 && isLettering(f) && same.every(isLettering) && pieces.every((k) => covered(k, b) >= 0.85) && boxArea(b) <= boxArea(union) * 1.25) {
         for (const k of same) found.splice(found.indexOf(k), 1);
         found.push(f);
         continue;
@@ -473,10 +506,9 @@ export function bubbleCrop(
   // so they can't be read as "(" or "|" at the ends of lines.
   ctx.drawImage(bmp, rx, ry, rw, rh, (rx - sx) * up, (ry - sy) * up, rw * up, rh * up);
   ctx.filter = "none";
-  if (r.inverted) {
-    // Light lettering on a coloured fill: make it black on white, judging the fill
-    // from the bubble's own pixels (before the outside is blanked to white). Only
-    // the drawn box changes; the white margin around it stays white.
+  if (r.inverted || r.paleInk) {
+    // Light lettering on a coloured fill (or pale coloured lettering on white): normalize
+    // contrast to black on white using the bubble's own pixels before the outside is blanked.
     const bx = Math.round((rx - sx) * up);
     const by = Math.round((ry - sy) * up);
     const bw = Math.max(1, Math.min(c.width - bx, Math.round(rw * up)));
@@ -492,7 +524,8 @@ export function bubbleCrop(
         if (lx < rbw && !r.exterior[ly * rbw + lx]) inside[y * bw + x] = 1;
       }
     }
-    lightTextToDark(img.data, inside);
+    if (r.inverted) lightTextToDark(img.data, inside);
+    else stretchPaleInk(img.data, inside);
     ctx.putImageData(img, bx, by);
   }
   // Blank everything outside the bubble outline (art, panel borders, tails).
@@ -628,11 +661,14 @@ type BookPage = Omit<OcrPageResult, "index"> & {
   tail?: [number, number][];
 };
 
-async function readBookPage(pool: Pool, img: Blob, photo = false, carry?: [number, number][], cached?: Page): Promise<BookPage> {
-  const bmp = await createImageBitmap(img);
+async function readBookPage(pool: Pool, img: Blob, photo = false, carry?: [number, number][], cached?: Page, prep?: PreparedPage | null): Promise<BookPage> {
+  // A page with a reading app's toolbars (prep): pictures are found on it with them painted
+  // out; its text is read as captured, without the words on the toolbars (see staticink.ts).
+  const bmp = await createImageBitmap(prep?.image ?? img);
   const { width, height } = bmp;
   const data = cached ?? (await pool.recognize(img, PSM.AUTO));
-  let lines = linesFrom(data, 1, 0, 0, photo ? (w) => keepWord(w, 50) : undefined);
+  const keep = (w: WordBox) => (!photo || keepWord(w, 50)) && !prep?.onToolbar(w);
+  let lines = linesFrom(data, 1, 0, 0, photo || prep ? keep : undefined);
   const hadLines = lines.length > 0;
   // Phone photos have uneven light and edges that would look like pictures.
   let figures: PageFigure[] = [];
@@ -862,9 +898,11 @@ async function findPageFigures(pool: Pool, bmp: ImageBitmap, ocrLines: LineBox[]
     out.push({ kind: "figure", box, width: 0, height: 0 });
   }
 
+  // A table or picture inside a bigger picture is part of it.
+  const regions = withoutNested(out);
   // Pictures get a crop with a small margin, clipped to the page.
   const m = Math.round(lineH * 0.4);
-  for (const f of out) {
+  for (const f of regions) {
     if (f.rows) continue;
     const box = { x0: Math.max(0, f.box.x0 - m), y0: Math.max(0, f.box.y0 - m), x1: Math.min(w, f.box.x1 + m), y1: Math.min(h, f.box.y1 + m) };
     f.box = box;
@@ -872,7 +910,7 @@ async function findPageFigures(pool: Pool, bmp: ImageBitmap, ocrLines: LineBox[]
     f.width = Math.round(box.x1 - box.x0);
     f.height = Math.round(box.y1 - box.y0);
   }
-  return { figures: out.sort((a, b) => a.box.y0 - b.box.y0), lines };
+  return { figures: regions.sort((a, b) => a.box.y0 - b.box.y0), lines };
 }
 
 /**
@@ -881,8 +919,8 @@ async function findPageFigures(pool: Pool, bmp: ImageBitmap, ocrLines: LineBox[]
  * words from a whole-page pass that fall outside any bubble (captions,
  * signs, sound effects).
  */
-async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult, "index">> {
-  const isWord = await loadDictionary();
+async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?: string | null): Promise<Omit<OcrPageResult, "index">> {
+  const [isWord, bigrams, common] = await Promise.all([loadDictionary(), loadBigrams(), loadCommonWords()]);
   const bmp = await createImageBitmap(img);
   const { width, height } = bmp;
 
@@ -909,18 +947,53 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // less (blurry low-resolution lettering sometimes reads better smaller). Each
     // read gets some words the others miss or misread, so merge them word by word.
     const big = bubbleCrop(bmp, r, r.frame, width, height);
-    const small = bubbleCrop(bmp, r, r.frame, width, height, { maxUp: 4 });
     const grey = await big.canvas.convertToBlob({ type: "image/png" });
     binarize(big.canvas.getContext("2d")!, big.canvas.width, big.canvas.height);
-    const bw2 = await big.canvas.convertToBlob({ type: "image/png" });
-    const reads = await Promise.all([
-      pool.recognize(grey, PSM.SINGLE_BLOCK).then((d) => ({ d, c: big })),
-      pool.recognize(bw2, PSM.SINGLE_BLOCK).then((d) => ({ d, c: big })),
-      pool.recognize(grey, PSM.SPARSE_TEXT).then((d) => ({ d, c: big })),
-      ...(small.up < big.up - 0.5
-        ? [small.canvas.convertToBlob({ type: "image/png" }).then((b) => pool.recognize(b, PSM.SINGLE_BLOCK)).then((d) => ({ d, c: small }))]
-        : []),
-    ]);
+    let reads: { d: Page; c: typeof big }[];
+    let bw2: Blob | null = null;
+    let fastClean = false;
+    if (!r.inverted && !r.tinted && !r.own && !r.paleInk) {
+      const greyRead = { d: await pool.recognize(grey, PSM.SINGLE_BLOCK), c: big };
+      const gWords = linesFrom(greyRead.d, big.up, big.sx, big.sy).flatMap((l) => l.words);
+      const meanConf = gWords.length ? gWords.reduce((s, w) => s + w.confidence, 0) / gWords.length : 0;
+      const allClean =
+        gWords.length >= 2 &&
+        meanConf >= 90 &&
+        gWords.every((w) => {
+          if (w.confidence < 78 || !plausibleBox(w)) return false;
+          if (SYMBOL_FOR_LETTERS.test(w.text) || /[|/\\~*@#[\]{}^_<>]/.test(w.text) || /\?$/.test(w.text)) return false;
+          const c = w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+          if (!c || !/^[\p{L}'’-]+$/u.test(c) || !isWord(c) || restoreApostrophe(w.text)) return false;
+          return c.length >= 2 || (/^[AIa]$/.test(c) && w.confidence >= 88);
+        }) &&
+        !hasUncoveredInk(big, gWords);
+      if (allClean) {
+        reads = [greyRead];
+        fastClean = true;
+      } else {
+        const small = bubbleCrop(bmp, r, r.frame, width, height, { maxUp: 4 });
+        bw2 = await big.canvas.convertToBlob({ type: "image/png" });
+        const rest = await Promise.all([
+          pool.recognize(bw2, PSM.SINGLE_BLOCK).then((d) => ({ d, c: big })),
+          pool.recognize(grey, PSM.SPARSE_TEXT).then((d) => ({ d, c: big })),
+          ...(small.up < big.up - 0.5
+            ? [small.canvas.convertToBlob({ type: "image/png" }).then((b) => pool.recognize(b, PSM.SINGLE_BLOCK)).then((d) => ({ d, c: small }))]
+            : []),
+        ]);
+        reads = [greyRead, ...rest];
+      }
+    } else {
+      const small = bubbleCrop(bmp, r, r.frame, width, height, { maxUp: 4 });
+      bw2 = await big.canvas.convertToBlob({ type: "image/png" });
+      reads = await Promise.all([
+        pool.recognize(grey, PSM.SINGLE_BLOCK).then((d) => ({ d, c: big })),
+        pool.recognize(bw2, PSM.SINGLE_BLOCK).then((d) => ({ d, c: big })),
+        pool.recognize(grey, PSM.SPARSE_TEXT).then((d) => ({ d, c: big })),
+        ...(small.up < big.up - 0.5
+          ? [small.canvas.convertToBlob({ type: "image/png" }).then((b) => pool.recognize(b, PSM.SINGLE_BLOCK)).then((d) => ({ d, c: small }))]
+          : []),
+      ]);
+    }
     // Split-off bubbles show their neighbour too; keep only words centred on this one.
     const owns = (w: WordBox) => {
       if (!r.own) return true;
@@ -944,10 +1017,10 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // A W read as a bracket and a letter ("(VORRIED") is repaired in every read first, so reads
     // that misread it differently still agree on the word.
     const raw = reads.map(({ d, c }) => linesFrom(d, c.up, c.sx, c.sy).flatMap((l) => l.words));
-    for (const w of raw.flat()) w.text = parenAsW(w.text, isWord) ?? w.text;
+    for (const w of raw.flat()) w.text = parenAsW(w.text, isWord) ?? jAsU(w.text, isWord) ?? w.text;
     // A slanted "!" closing the bubble, read as an S by one read and as a comma or an apostrophe
-    // by two or more others ("IT WAS YOU WHO INFILTRATED MY JAIL!" read "JAILS" over "JAIL,",
-    // "JAIL,", "JAIL’"): it is the "!". (Mended in `keep`.)
+    // by two or more others ("WE FOUND THE HIDDEN TRAIL!" read "TRAILS" over "TRAIL,",
+    // "TRAIL,", "TRAIL’"): it is the "!". (Mended in `keep`.)
     const bangs: WordBox[] = [];
     {
       const lasts = raw.map((ws) => ws[ws.length - 1]).filter(Boolean);
@@ -974,7 +1047,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // Stylized's black balloons (A read as R, D as P or V): their words mended before the reads are
     // weighed, so "VARE," at 66 is "DARE," and is kept like any real word ("IF YOU DARE").
     // Two such words in one read show the lettering, or one a single letter from a word ("VARE"):
-    // a lone word two letters from one ("HRPES", a word read short, is not "ATLAS")
+    // a lone word two letters from one ("FRPES", a word read short, is not "FADES")
     // shows nothing.
     // A last Y mended to D shows nothing by itself: a stray read of a dark patch ("NERY" by a
     // jacket's button) mends to a word as readily. (It still counts as one letter
@@ -1003,7 +1076,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       }
     const agreed = [...mendedBy.values()].some((spellings) => spellings.size >= 2);
     const signs = r.inverted ? Math.max(agreed ? 2 : 0, ...raw.map((ws) => ws.reduce((n, w) => n + invertedSign(w), 0))) : 0;
-    // A word one letter from a word that way ("THRT"), not two ("HRPES" is no "ATLAS"):
+    // A word one letter from a word that way ("THRT"), not two ("FRPES" is no "FADES"):
     // enough once another balloon on the page shows the lettering.
     const oneOff = r.inverted && raw.some((ws) => ws.some((w) => {
       const c = w.text.replace(/[^\p{L}]/gu, "");
@@ -1018,7 +1091,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // an H alone is left to the page's mending, which knows "NEEL" is "NEED" ("WE HEEL YOU").
     const mendable = (w: WordBox) => /[RPV]|Y$/.test(w.text.replace(/[^\p{L}]/gu, ""));
     // Stylized's bold lettering reads unsure, but a word two or more reads give the same once
-    // mended is his word: "OLP" at 7, 32 and 0 is "OLD" ("JACK NAMED HIS OLD SWORD").
+    // mended is his word: "OLP" at 7, 32 and 0 is "OLD" ("HE FOUND AN OLD MAP").
     const mended = (t: string) => rareRForA(t) ?? swapRA(t, isWord) ?? t;
     const mendedSure = (w: WordBox) => {
       const core = w.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
@@ -1057,7 +1130,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     };
     // A lone digit one read made of a mark another read has inside a word ("4" for the "!" of
     // "DYLAN!") or that two other reads have as the bubble's outline ("/", "\\") is no word
-    // ("DYLAN! 4 HELP", "4 WELCOME TO ROOM NINE").
+    // ("DYLAN! 4 HELP", "4 WELCOME TO CABIN FOUR").
     const strayDigit = (w: WordBox) => {
       if (!/^\p{N}$/u.test(w.text)) return false;
       const area = (w.x1 - w.x0) * (w.y1 - w.y0);
@@ -1081,7 +1154,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     const keep = (w: WordBox) => {
       if (strayDigit(w) || outlineScrap(w)) return false;
       if (stylized && mendable(w)) w.text = rareRForA(w.text) ?? swapRA(w.text, isWord) ?? w.text;
-      w.text = parenAsW(w.text, isWord) ?? barAsI(w.text, isWord, w.confidence) ?? narrowAsI(w) ?? w.text;
+      w.text = parenAsW(w.text, isWord) ?? jAsU(w.text, isWord) ?? barAsI(w.text, isWord, w.confidence) ?? narrowAsI(w) ?? w.text;
       // A lone bold I read as a T by most reads, narrower than a T, where another read has the "I"
       // ("AND T DIDN'T").
       if (/^T$/.test(w.text) && w.x1 - w.x0 < 0.6 * (w.y1 - w.y0) && raw.some((ws) => !ws.includes(w) && ws.some((o) => o.text === "I" && overlap(o, w) > 0.5))) w.text = "I";
@@ -1111,7 +1184,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       }
       // Agreed on, it counts as read surely from here on (later steps drop unsure words).
       if (mendedSure(w) || stutter(w) || partlySeen(w)) w.confidence = Math.max(w.confidence, 60);
-      else if (!keepWord(w, r.inverted ? 45 : r.tinted ? 60 : 25) && !(sure(w) && keepWord(w, 25))) {
+      else if (!keepWord(w, r.inverted ? 45 : r.tinted || r.paleInk ? 60 : 25) && !(sure(w) && keepWord(w, 25))) {
         // A piece of a word with letters read as a symbol ("w¢" of "would") is set aside, not
         // merged with the other reads: secondLook reads it again with the word beside it.
         if (SYMBOL_FOR_LETTERS.test(w.text) && /\p{L}/u.test(w.text) && w.confidence >= 50 && plausibleBox(w) && owns(w)) asidePieces.push(w);
@@ -1150,7 +1223,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     const regionLetters = raw.flat().map((w) => w.text).join("").replace(/[^\p{L}]/gu, "");
     // (A scrap of art read "A NY" is no lettering in capitals: words of three letters or more count.)
     const longWords = raw.flat().filter((w) => w.text.replace(/[^\p{L}]/gu, "").length >= 3).length;
-    const caps = longWords >= 4 && regionLetters.length >= 6 && regionLetters.replace(/[^\p{Lu}]/gu, "").length / regionLetters.length >= 0.75;
+    const caps = longWords >= (fastClean ? 1 : 4) && regionLetters.length >= 6 && regionLetters.replace(/[^\p{Lu}]/gu, "").length / regionLetters.length >= 0.75;
     // (caps)
     // In light lettering on dark, only when the surest read lost whole words, not a few letters:
     // the boxes of the surest read there serve the close-up reads better ("LATER THAT DAY" on
@@ -1161,6 +1234,38 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     const lineSet = ({ d, c }: (typeof reads)[number]) => linesFrom(d, c.up, c.sx, c.sy, keep);
     let lines = lineSet(reads[0]);
     for (const other of reads.slice(1)) lines = mergeReads(lines, lineSet(other), isWord, (w) => sure(w) || mendedSure(w), caps);
+    // Light lettering on dark/coloured fills often has glow or JPEG haloing that defeats global
+    // Otsu thresholding: run one pass with Tesseract's built-in Sauvola local adaptive thresholding
+    // (thresholding_method=1) as a gap-fill only — never overwriting already-found words or
+    // altering the primary read votes.
+    if (r.inverted && lines.length > 0) {
+      const sv = await pool.recognize(grey, PSM.SINGLE_BLOCK, { thresholding_method: "1" });
+      const have = lines.flatMap((l) => l.words);
+      for (const o of linesFrom(sv, big.up, big.sx, big.sy).flatMap((l) => l.words)) {
+        if (stylized && mendable(o)) o.text = rareRForA(o.text) ?? swapRA(o.text, isWord) ?? o.text;
+        o.text = parenAsW(o.text, isWord) ?? jAsU(o.text, isWord) ?? barAsI(o.text, isWord, o.confidence) ?? narrowAsI(o) ?? o.text;
+        const c = coreOf(o);
+        if (c.length < 3 || !/^[\p{L}'’-]+$/u.test(c) || !isWord(c) || (caps && /\p{Ll}/u.test(c))) continue;
+        if (!plausibleBox(o) || !owns(o)) continue;
+        const echoed = c.length >= 6 && raw.some((ws) => ws.some((x) => overlap(x, o) > 0.5 && same(stylized ? mended(x.text) : x.text) === same(o.text)));
+        if (o.confidence < 60 && !echoed) continue;
+        const area = (o.x1 - o.x0) * (o.y1 - o.y0);
+        if (have.some((w) => overlap(w, o) > 0.1 || within(o, w) > area * 0.5)) continue;
+        if (echoed) o.confidence = Math.max(o.confidence, 60);
+        const cy = (o.y0 + o.y1) / 2;
+        const oh = o.y1 - o.y0;
+        const line = lines.find((l) => cy >= l.y0 && cy <= l.y1 && (!caps || l.words.some((w) => Math.abs((w.y0 + w.y1) / 2 - cy) < 0.5 * Math.min(oh, w.y1 - w.y0))));
+        if (line) {
+          line.words.push(o);
+          line.words.sort((p, q) => p.x0 - q.x0);
+          line.x0 = Math.min(line.x0, o.x0);
+          line.x1 = Math.max(line.x1, o.x1);
+        } else {
+          lines.push({ words: [o], x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 });
+        }
+        have.push(o);
+      }
+    }
     // A word some reads have in two pieces and others whole can come out twice, each piece taking
     // the whole word ("WHETHER WHETHER YOU SURVIVE": "WHE" "THER" twice, "WHETHER"
     // twice). Side by side, the same word, and one read's box of it spans both: one word.
@@ -1185,6 +1290,61 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       // (Marks and lone letters beside them, "[A", count for nothing either way.)
       const wordy = kept.filter((w) => /\p{L}{2}/u.test(w.text));
       if (wordy.length && kept.length <= 4 && wordy.every((w) => w.confidence < 60 && !alike(w))) lines = [];
+    }
+    const extraAlts: WordBox[] = [];
+    // Optional comic-trained int8 model (public/tessdata/comic/eng.traineddata.gz, when present):
+    // runs after stock + Sauvola + texture rejection to fill missed words, repair unsure non-words
+    // or low-confidence misreads, and upgrade punctuation/possessives without resurrecting art scraps.
+    if (comicPool && !fastClean && bw2 && lines.length > 0) {
+      const [cm1, cm2] = await Promise.all([
+        comicPool.recognize(grey, PSM.SINGLE_BLOCK),
+        comicPool.recognize(bw2, PSM.SINGLE_BLOCK),
+      ]);
+      const cmWords = [...linesFrom(cm1, big.up, big.sx, big.sy), ...linesFrom(cm2, big.up, big.sx, big.sy)]
+        .flatMap((l) => l.words)
+        .sort((a, b) => b.confidence - a.confidence);
+      const have = lines.flatMap((l) => l.words);
+      for (const o of cmWords) {
+        if (stylized && mendable(o)) o.text = rareRForA(o.text) ?? swapRA(o.text, isWord) ?? o.text;
+        o.text = parenAsW(o.text, isWord) ?? jAsU(o.text, isWord) ?? barAsI(o.text, isWord, o.confidence) ?? narrowAsI(o) ?? o.text;
+        const c = coreOf(o);
+        if (c.length < 2 || !/^[\p{L}'’-]+$/u.test(c) || !isWord(c) || (caps && /\p{Ll}/u.test(c))) continue;
+        if (!plausibleBox(o) || !owns(o)) continue;
+        extraAlts.push({ ...o });
+        const hit = have.find((w) => overlap(w, o) > 0.5);
+        if (hit) {
+          const hc = coreOf(hit);
+          if (hc.toLowerCase() === c.toLowerCase() && hit.text.endsWith("?") && o.text.endsWith("!") && o.confidence >= 75) {
+            hit.text = hit.text.slice(0, -1) + "!";
+          } else if (c.toLowerCase() === hc.toLowerCase() + "'s" || c.toLowerCase() === hc.toLowerCase() + "’s") {
+            if (o.confidence >= 70) hit.text = o.text;
+          } else if (c.length >= 4 && !isWord(hc) && hit.confidence < 80 && o.confidence >= 80) {
+            hit.text = o.text;
+            hit.confidence = o.confidence;
+          } else if (c.length >= 3 && hit.confidence < 65 && o.confidence >= hit.confidence + 20 && o.confidence >= 82 && (c.length >= hc.length || stylized)) {
+            hit.text = o.text;
+            hit.confidence = o.confidence;
+          }
+          continue;
+        }
+        if (c.length < 3 || have.filter((w) => coreOf(w).length >= 3 && w.confidence >= 70).length < 2) continue;
+        const echoed = c.length >= 5 && raw.some((ws) => ws.some((x) => overlap(x, o) > 0.5 && same(stylized ? mended(x.text) : x.text) === same(o.text)));
+        if (o.confidence < 75 && !echoed) continue;
+        const area = (o.x1 - o.x0) * (o.y1 - o.y0);
+        if (have.some((w) => overlap(w, o) > 0.1 || within(o, w) > area * 0.5)) continue;
+        const cy = (o.y0 + o.y1) / 2;
+        const oh = o.y1 - o.y0;
+        const line = lines.find((l) => cy >= l.y0 && cy <= l.y1 && (!caps || l.words.some((w) => Math.abs((w.y0 + w.y1) / 2 - cy) < 0.5 * Math.min(oh, w.y1 - w.y0))));
+        if (line) {
+          line.words.push(o);
+          line.words.sort((p, q) => p.x0 - q.x0);
+          line.x0 = Math.min(line.x0, o.x0);
+          line.x1 = Math.max(line.x1, o.x1);
+        } else {
+          lines.push({ words: [o], x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1 });
+        }
+        have.push(o);
+      }
     }
     // A word whose front (or end) every kept read lost to a misread piece beside it, where another
     // read's piece there makes it whole: "OFS" "TROY", one read "DES]" "TROY" ("TO DESTROY HIM.",
@@ -1267,7 +1427,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // with room round it, so a word filling the patch to two of its edges was read off the art
     // ("of" on a character's hair). And a lone word read unsurely there is art too ("walk"
     // off an eye): a caption is several words, or read surely.
-    if (r.tinted) {
+    if (r.tinted || r.paleInk) {
       const R = { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy };
       const edges = (w: WordBox) =>
         [Math.abs(w.x0 - R.x0), Math.abs(w.y0 - R.y0), Math.abs(R.x1 - w.x1), Math.abs(R.y1 - w.y1)].filter((d) => d <= 1.5).length;
@@ -1303,7 +1463,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     }
     // A small "i" on its own is no English word (the word is "I"), unless read surely ("What i"
     // over "happened?").
-    // A dollar sign in a small-letter word is its s, when that makes a word ("sleep i$ overrated"):
+    // A dollar sign in a small-letter word is its s, when that makes a word ("lunch i$ ready"):
     // not a lone "i" to drop.
     for (const l of lines)
       for (const w of l.words) {
@@ -1381,7 +1541,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     }
     // A bubble's outline or tail at its left or right edge, read as a lone "I" or "A" at the end of a
     // line: "BACK I TO MY FAMILY" (a bar on the edge a little taller than the line),
-    // "GOING TO A BE INVADED" (the tail's root, a line's width from the words). An "I" level
+    // "GOING TO A BE LATE" (the tail's root, a line's width from the words). An "I" level
     // with the word beside it, or an "A" a word space from it, is lettering. (caps)
     if (caps) {
       const [ex0, ex1] = [r.x0 / ds + ox, r.x1 / ds + ox];
@@ -1442,8 +1602,8 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     // A black balloon found by its white lettering is read only when lettered in capitals (Stylized's).
     // A novel's black captions in small letters it found with their ends clipped
     // ("Dig deep. Foe" for "Focus."); those read as before, from the whole-page reads.
-    if ((r.blackFill || r.greyFill) && !caps) return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines: [] as typeof lines, sawText: false, dAsP: false, aAsRWords: [] as string[], inShape, caps, pieces: [] as WordBox[], raw: [] as typeof raw, stylized: false, dropped: true };
-    return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines, sawText, dAsP, aAsRWords, inShape, caps, pieces: asidePieces, raw, stylized };
+    if ((r.blackFill || r.greyFill) && !caps) return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines: [] as typeof lines, sawText: false, dAsP: false, aAsRWords: [] as string[], inShape, caps, pieces: [] as WordBox[], raw: [] as typeof raw, alts: [] as WordBox[], stylized: false, inverted: Boolean(r.inverted), paleInk: Boolean(r.paleInk), owns, dropped: true };
+    return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines, sawText, dAsP, aAsRWords, inShape, caps, pieces: asidePieces, raw, alts: extraAlts, stylized, inverted: Boolean(r.inverted), paleInk: Boolean(r.paleInk), owns };
   });
 
   // Whole page passes, upscaled when the page is small: they pick up text outside
@@ -1458,11 +1618,13 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
   fctx.drawImage(bmp, px, py, cw, ch, 0, 0, full.width, full.height);
   const fullBlob = await full.convertToBlob({ type: "image/png" });
 
-  const [allResults, ...pageReads] = await Promise.all([
+  const [allResults, pageAuto, pageSparse, comicPageRead] = await Promise.all([
     Promise.all(crops),
     pool.recognize(fullBlob, PSM.AUTO),
     pool.recognize(fullBlob, PSM.SPARSE_TEXT),
+    comicPool ? comicPool.recognize(fullBlob, PSM.AUTO) : Promise.resolve(null),
   ]);
+  const pageReads = [pageAuto, pageSparse];
   // A black balloon in small letters is set aside as if never found (see the region read).
   for (let i = allResults.length - 1; i >= 0; i--) if ((allResults[i] as { dropped?: boolean }).dropped) regions.splice(i, 1);
   const bubbleResults = allResults.filter((b) => !(b as { dropped?: boolean }).dropped);
@@ -1494,13 +1656,17 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       return near.length > 0 && w.x1 > Math.min(...near.map((o) => o.x0)) - h && w.x0 < Math.max(...near.map((o) => o.x1)) + h;
     }) ?? bubbleResults.find(beside);
   };
-  const pageWords = pageReads.flatMap((d) => linesFrom(d, pageScale, px, py)).flatMap((l) => l.words);
+  const comicPageWords = comicPageRead
+    ? linesFrom(comicPageRead, pageScale, px, py)
+        .flatMap((l) => l.words)
+        .filter((w) => w.text.replace(/[^\p{L}]/gu, "").length >= 4 && bubbleResults.some((b) => b.lines.length > 0 && within(w, b.region) > 0))
+    : [];
+  const pageWords = [...pageReads.flatMap((d) => linesFrom(d, pageScale, px, py)).flatMap((l) => l.words), ...comicPageWords];
   for (const w of pageWords) w.text = barAsI(w.text, isWord, w.confidence) ?? narrowAsI(w) ?? w.text;
   // Reads that disagree between two real words a letter apart: the common word of the two wins
   // (see commonerWord). Counting the reads was tried first and got as many wrong as right.
   const coreOf = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   const pageReadWords = pageReads.map((d) => linesFrom(d, pageScale, px, py).flatMap((l) => l.words));
-  const common = await loadCommonWords();
   for (const b of bubbleResults) {
     for (const w of b.lines.flatMap((l) => l.words)) {
       const mine = coreOf(w.text);
@@ -1650,7 +1816,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
   bubbles.push(...groupBubbles(splitLinesAtGaps(joinLines(loose), pageCaps)));
   // A small bubble inside a bigger one, each word of it a copy of the bigger one's word at its place
   // or on one of its lines: a sliver region over the bubble's side read words the bubble's own read
-  // missed ("THAT AWAY" inside "NOW PUT HEAVY BOX AWAY..."). Its words go into their lines.
+  // missed ("THAT AWAY" inside "PUT THE HEAVY CRATE AWAY..."). Its words go into their lines.
   for (const small of [...bubbles]) {
     if (small.words.length > 4) continue;
     const area = (b: Box) => (b.x1 - b.x0) * (b.y1 - b.y0);
@@ -1667,7 +1833,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       return c.length >= 2 && isWord(c);
     };
     // Or two real words or more, a word space or two from the bubble's own word on their line: the
-    // rest of a line the bubble's read stopped short of ("~pfft~ SURE YOU DID, DUMPSTER GIRL.", its
+    // rest of a line the bubble's read stopped short of ("~sigh~ SURE YOU DID, CLEVER FOX.", its
     // "YOU DID," from the page read made a bubble of its own).
     const near = (w: WordBox) => onLine(w).some((o) => Math.max(o.x0 - w.x1, w.x0 - o.x1) <= 2 * (w.y1 - w.y0));
     const rest = small.words.length >= 2 && small.words.some(near);
@@ -1710,6 +1876,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     }
   if (dAsP) for (const b of bubbles) b.words.forEach((w, i) => (w.text = rareDReadAsP(w.text, b.words[i - 1]?.text) ?? w.text));
   if (capsPage) for (const b of bubbles) b.words.forEach((w, i) => (w.text = paredTo(w.text, b.words[i + 1]?.text) ?? w.text));
+  if (capsPage) for (const b of bubbles) b.words.forEach((w, i) => (w.text = phrasePForD(w.text, b.words[i - 1]?.text) ?? w.text));
   const inverted = regions.filter((r) => r.inverted).map((r) => ({ x0: r.x0 / r.frame.ds + r.frame.ox, y0: r.y0 / r.frame.ds + r.frame.oy, x1: r.x1 / r.frame.ds + r.frame.ox, y1: r.y1 / r.frame.ds + r.frame.oy }));
   // Set-aside word pieces where nothing else was read, once each (the surest).
   const pieces: WordBox[] = [];
@@ -1736,6 +1903,15 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
         w.text = slantAsSlash(w.text, prev, next) ?? illAsIll(w.text, prev, next) ?? w.text;
         if (soWords.has(w) && (!prev || /[.!?…]["'”’)]*$/.test(prev))) w.text = "S" + w.text.slice(1);
       });
+  // An unsure read lying inside a surer real word of its bubble (a partial duplicate box): drop it.
+  for (const b of bubbles)
+    b.words = b.words.filter((w) => {
+      if (w.confidence >= 50) return true;
+      const area = (w.x1 - w.x0) * (w.y1 - w.y0);
+      const part = b.words.some((o) => o !== w && o.confidence > w.confidence + 20 && isWord(o.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")) && within(w, o) >= 0.8 * area);
+      if (part) art.push(w);
+      return !part;
+    });
   // A slash that turned out to be no "I" is a stroke of the art.
   for (const b of bubbles) b.words = b.words.filter((w) => w.text !== "/");
   for (const b of bubbles) b.words.forEach((w, i) => (w.text = romanThree(w.text, b.words[i - 1]?.text) ?? w.text));
@@ -1743,8 +1919,46 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
   for (const b of bubbles) for (const w of b.words) w.text = digitsAsLetters(w.text) ?? w.text;
   // A bare-bar capital I read as a small l ("l...l was just trying", "lzzy").
   for (const b of bubbles) for (const w of b.words) w.text = ellAsI(w.text, isWord, w.confidence) ?? w.text;
-  bmp.close();
-  // Kindle's status bar ("Page 11 of 452 · 0%") along the bottom is not lettering.
+  // A balloon the detector missed can have only its first line in the
+  // whole-page reads. Look below short runs for another centred line in
+  // the same lettering. Ignore ink already covered by a different balloon.
+  if (capsPage) for (const b of bubbles) {
+    if (!b.words.length || b.words.length > 4 || !b.words.every((w) => outside.includes(w))) continue;
+    const last = b.words.at(-1)!;
+    if (!/^[A-Z]+$/.test(last.text.replace(/^--/, "")) || last.confidence < 80) continue;
+    const h = median(b.words.map((w) => w.y1 - w.y0));
+    if (h < 5 || h > 40 || b.x1 - b.x0 < 4 * h) continue;
+    const sx = Math.max(0, b.x0 - 4 * h);
+    const sy = b.y0;
+    const up = 48 / h;
+    const canvas = new OffscreenCanvas(Math.ceil((b.x1 + 4 * h - sx) * up), Math.ceil((b.y1 + 3.5 * h - sy) * up));
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(bmp, -sx * up, -sy * up, width * up, height * up);
+    const rows = await unreadLetters(pool, { canvas, sx, sy, up }, [b], bubbles.flatMap((o) => o.words), isWord, true);
+    for (const row of rows.sort((a, b) => a.y0 - b.y0)) {
+      const gap = row.y0 - b.y1;
+      if (gap < -0.2 * h || gap > h || Math.abs(row.x0 + row.x1 - b.x0 - b.x1) > 2 * h) continue;
+      if (row.words.some((w) => !/^[A-Z]{3,}[.!?]?$/.test(w.text) || (w.confidence < 80 && !w.text.endsWith("!")))) continue;
+      b.words.push(...row.words);
+      Object.assign(b, unionBox(b.words));
+    }
+  }
+  if (capsPage) {
+    const lettering = median(bubbles.flatMap((b) => b.words.map((w) => w.y1 - w.y0)));
+    for (const b of bubbles) {
+      const [w, more] = b.words;
+      if (!w || more || !outside.includes(w) || !/^[A-Z]{2}$/.test(w.text) || w.y1 - w.y0 <= 1.8 * lettering) continue;
+      const pair = await repeatedSound(pool, bmp, w, isWord);
+      if (pair.length && pair.some((o) => within(w, o) > 0.7 * (w.x1 - w.x0) * (w.y1 - w.y0)) &&
+          !bubbles.some((other) => other !== b && pair.some((o) => within(o, other) > 0))) {
+        art.push(w);
+        b.words = pair;
+        Object.assign(b, unionBox(pair));
+      }
+    }
+    checkComicBoxes(bubbles, pageReadWords, isWord);
+  }
+  // An e-reader status bar ("Page 11 of 452 · 0%") along the bottom is not lettering.
   const statusBar = (b: Bubble) => b.y0 > height * 0.85 && isPageNumberLine(b.words.map((w) => w.text).join(" "));
   // On a page lettered in capitals, a bubble of only lowercase words is texture in the art ("flat").
   const lowercaseScrap = (b: Bubble) => capsPage && b.words.every((w) => !/\p{Lu}/u.test(w.text));
@@ -1756,8 +1970,32 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
     const mid = hs[hs.length >> 1];
     b.words = b.words.filter((w) => !(w.text.replace(/[^\p{L}\p{N}]/gu, "").length === 1 && w.y1 - w.y0 < 0.5 * mid));
   }
+  // A short word at either end of a line, or alone on one, much taller than the bubble's lettering:
+  // the outline, its tail or a stray mark read as letters. Unsure, or a lone letter.
+  for (const b of capsPage ? bubbles : []) {
+    if (b.words.length < 3) continue;
+    const hs = b.words.map((w) => w.y1 - w.y0).sort((p, q) => p - q);
+    const mid = hs[hs.length >> 1];
+    const line = (w: WordBox, o: WordBox) => o !== w && Math.abs((w.y0 + w.y1) / 2 - (o.y0 + o.y1) / 2) < 0.5 * mid;
+    b.words = b.words.filter((w) => {
+      const n = w.text.replace(/[^\p{L}\p{N}]/gu, "").length;
+      const h = w.y1 - w.y0;
+      // A box far wider than its few letters is a real word whose box ran over other lines.
+      if (n === 0 || n > 3 || h < 1.35 * mid || w.x1 - w.x0 > n * h) return true;
+      const edge = !b.words.some((o) => line(w, o) && o.x1 <= w.x0 + 2) || !b.words.some((o) => line(w, o) && o.x0 >= w.x1 - 2);
+      // A real word of two letters or more whose box only runs past a line it stands in stays.
+      const inLine = b.words.some((o) => o !== w && Math.min(o.y1, w.y1) - Math.max(o.y0, w.y0) > 0.6 * (o.y1 - o.y0));
+      // Keep a word lying inside the box of the word before it.
+      if (b.words.some((o) => line(w, o) && o.x0 < w.x0 && Math.min(o.x1, w.x1) - w.x0 > 0.5 * (w.x1 - w.x0))) return true;
+      if (n > 1 && inLine && isWord(w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))) return true;
+      // Reported as art so a re-read doesn't put the old read's copy back.
+      const scrap = edge && (w.confidence < 65 || (n === 1 && h >= 1.6 * mid));
+      if (scrap) art.push(w);
+      return !scrap;
+    });
+  }
   // A word's start read again as a word of its own, its box over the word's: "A" over "AN"
-  // ("HE'S A AN AUTOMATON"). The overlapping piece goes.
+  // ("HE'S A AN INVENTOR"). The overlapping piece goes.
   for (const b of capsPage ? bubbles : [])
     b.words = b.words.filter((w, i) => {
       const next = b.words[i + 1];
@@ -1774,7 +2012,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       return !echo;
     });
   // Two letters of a word beside it read again as a word of their own, a word space off: "DROPPED
-  // DR BY", "ANYTHING NG WRONG", "WOULDN'T LD HURT", "MANY MO MONSTERS".
+  // DR BY", "ANYTHING NG WRONG", "WOULDN'T LD HURT", "MANY MO MOUNTAINS".
   // Not an everyday word ("WE WERE", "SO SOON"), which lettering says that way.
   for (const b of capsPage ? bubbles : [])
     b.words = b.words.filter((w, i) => {
@@ -1789,7 +2027,7 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
       });
     });
   // The same word twice in one place: the boxes over each other ("HIS HERD HERD", "WELL, WELL,"),
-  // or one a sliver touching the other's top or bottom ("THEY KEPT HIM ‘OBEDIENT, OBEDIENT.",
+  // or one a sliver touching the other's top or bottom ("THEY KEPT IT ‘QUIET, QUIET.",
   // "MANY "YEARS! YEARS!"). The surer one stays. A word said twice on two lines
   // has two boxes of the lettering's height ("VERY, / VERY BAD"; "NOPE, / NOPE!").
   // (caps)
@@ -1808,8 +2046,21 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
         return across > 0.7 * Math.min(w.x1 - w.x0, o.x1 - o.x0) && onePlace && (o.confidence > w.confidence || (o.confidence === w.confidence && j < i));
       });
     });
+  // Two crops of the same balloon may have read all but a line in common.
+  // Discard a contained copy only if every word matches at the same position.
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const small = bubbles[i].words;
+    // Keep short replies so a saved extra word doesn't get dropped on re-read.
+    if (small.length < 5 || !capsPage) continue;
+    const duplicate = bubbles.some((b, j) => (b.words.length > small.length || (b.words.length === small.length && j < i)) &&
+      b.words.some((o, start) => o.text === small[0].text && small.every((w, k) => {
+        const other = b.words[start + k];
+        return other?.text === w.text && overlap(w, other) > 0.5;
+      })));
+    if (duplicate) bubbles.splice(i, 1);
+  }
   // A one-word bubble that is a word of another bubble, read again in the same place by the
-  // read of a bubble touching it ("SHE" of "BUT YES, SHE DID OPEN THIS JAR" as a bubble of its
+  // read of a bubble touching it ("SHE" of "YES, SHE DID OPEN THAT BOX" as a bubble of its
   // own).
   for (let i = bubbles.length - 1; i >= 0; i--) {
     const [w, more] = bubbles[i].words;
@@ -1822,9 +2073,484 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
   // page's lettering is art read as letters ("NEA" from a hand on a wing).
   const pageHs = bubbles.flatMap((b) => b.words.map((w) => w.y1 - w.y0)).sort((p, q) => p - q);
   const pageH = pageHs[pageHs.length >> 1] ?? 0;
-  const tallScrap = (b: Bubble) => capsPage && pageHs.length >= 20 && b.words.length === 1 && b.words[0].confidence < 40 && !isWord(b.words[0].text) && b.words[0].y1 - b.words[0].y0 > 3 * pageH;
-  for (let i = bubbles.length - 1; i >= 0; i--) if (!bubbles[i].words.length || isScrap(bubbles[i], isWord) || statusBar(bubbles[i]) || lowercaseScrap(bubbles[i]) || tallScrap(bubbles[i])) bubbles.splice(i, 1);
+  // A bubble of one short word five times as tall is a piece of a sound effect, however surely read;
+  // twice as tall, an unsure one is art. A word asking or calling out ("HUH?") is lettering.
+  const tallScrap = (b: Bubble) =>
+    capsPage &&
+    b.words.length === 1 &&
+    ((pageHs.length >= 20 && b.words[0].confidence < 40 && !isWord(b.words[0].text) && b.words[0].y1 - b.words[0].y0 > 3 * pageH) ||
+      (pageHs.length >= 8 && b.words[0].text.replace(/[^\p{L}]/gu, "").length <= 3 && !/[?!]$/.test(b.words[0].text) && b.words[0].y1 - b.words[0].y0 > (b.words[0].confidence < 65 ? 2 : 5) * pageH));
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    if (tallScrap(bubbles[i])) art.push(...bubbles[i].words);
+    if (!bubbles[i].words.length || isScrap(bubbles[i], isWord) || statusBar(bubbles[i]) || lowercaseScrap(bubbles[i]) || tallScrap(bubbles[i])) bubbles.splice(i, 1);
+  }
   const ordered = readingOrder(bubbles);
+  // Optional local Apple Vision pass (tools/vision-ocr, macOS only): runs AFTER all Tesseract
+  // cleanup/secondLook/dropHalves/readingOrder passes finish so Vision never interferes with
+  // Tesseract's internal repairs, and only targets bubbles that still have low-conf, non-dict,
+  // inverted, or pale-ink text.
+  const visionAlts: WordBox[] = [];
+  if (visionUrl) {
+    const vCore = (w: WordBox) => w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    const touches = (a: WordBox, b: WordBox) => {
+      if (overlap(a, b) > 0.1) return true;
+      const aa = Math.max(1, (a.x1 - a.x0) * (a.y1 - a.y0));
+      const ba = Math.max(1, (b.x1 - b.x0) * (b.y1 - b.y0));
+      if (within(a, b) > aa * 0.25 || within(b, a) > ba * 0.25) return true;
+      const h = Math.min(a.y1 - a.y0, b.y1 - b.y0);
+      const sameRow = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.45 * h;
+      const xOv = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      return sameRow && xOv > 0.2 * Math.min(a.x1 - a.x0, b.x1 - b.x0);
+    };
+    const isCleanProper = (c: string, conf: number) =>
+      c.length >= 4 &&
+      /^\p{Lu}[\p{Lu}'’-]+$/u.test(c) &&
+      !/^['’]|['’]$/.test(c) &&
+      conf >= 95 &&
+      !/(.)\1\1/u.test(c) &&
+      !/[BCDFGHJKLMNPQRSTVWXZ]{4}/u.test(c);
+    const isValidVisionWord = (o: WordBox) => {
+      const c = vCore(o);
+      if (/^['’]|['’]$/.test(c)) return false;
+      return isWord(c) || isCleanProper(c, o.confidence);
+    };
+    for (const b of ordered) {
+      if (!b.words.length) continue;
+      const bbox = unionBox(b.words);
+      // Match the originating bubble region (if any) to get its exact mask, stylized & inverted flags.
+      const br = bubbleResults.find(
+        (r) =>
+          !r.dropped &&
+          b.words.filter((w) => {
+            const cx = (w.x0 + w.x1) / 2;
+            const cy = (w.y0 + w.y1) / 2;
+            return cx >= r.region.x0 - 4 && cx <= r.region.x1 + 4 && cy >= r.region.y0 - 4 && cy <= r.region.y1 + 4;
+          }).length >= Math.ceil(b.words.length * 0.6),
+      );
+      const needsVision =
+        Boolean(br?.inverted || br?.paleInk) ||
+        b.words.some((w) => {
+          const c = vCore(w);
+          return (
+            w.confidence < 80 ||
+            (c.length >= 2 && !isWord(c)) ||
+            (c.length === 1 && b.words.length >= 4) ||
+            (b.words.length <= 4 && w.confidence < 90) ||
+            /\?$/.test(w.text) ||
+            /[|/\\~*@#[\]{}^_<>]/.test(w.text)
+          );
+        });
+      if (!needsVision) continue;
+      const hs = b.words.map((w) => w.y1 - w.y0).sort((p, q) => p - q);
+      const medH = hs[hs.length >> 1] || 14;
+      const reg = br ? br.region : { x0: bbox.x0 - medH, y0: bbox.y0 - medH, x1: bbox.x1 + medH, y1: bbox.y1 + medH };
+      const sx = Math.max(0, Math.floor(Math.min(reg.x0, bbox.x0) - 4));
+      const sy = Math.max(0, Math.floor(Math.min(reg.y0, bbox.y0) - 4));
+      const ex = Math.min(width, Math.ceil(Math.max(reg.x1, bbox.x1) + 4));
+      const ey = Math.min(height, Math.ceil(Math.max(reg.y1, bbox.y1) + 4));
+      const sw = ex - sx;
+      const sh = ey - sy;
+      if (sw < 16 || sh < 12) continue;
+      const vUp = Math.min(3, Math.max(1.5, 600 / Math.max(1, sw)));
+      const vc = new OffscreenCanvas(Math.max(1, Math.round(sw * vUp)), Math.max(1, Math.round(sh * vUp)));
+      const vctx = vc.getContext("2d")!;
+      vctx.imageSmoothingQuality = "high";
+      vctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, vc.width, vc.height);
+      const vBlob = await vc.convertToBlob({ type: "image/png" });
+      const vLines = await recognizeWithVision(visionUrl, vBlob, vUp, sx, sy);
+      const isCaps = br ? br.caps : capsPage;
+      const isStylized = Boolean(br?.stylized);
+      const vWords = vLines
+        .flatMap((l) => l.words)
+        .map((o) => {
+          if (isStylized && /[RPV]|Y$/.test(o.text.replace(/[^\p{L}]/gu, ""))) {
+            o.text = rareRForA(o.text) ?? swapRA(o.text, isWord) ?? o.text;
+          }
+          o.text = parenAsW(o.text, isWord) ?? jAsU(o.text, isWord) ?? barAsI(o.text, isWord, o.confidence) ?? o.text;
+          return o;
+        })
+        .filter((o) => {
+          const c = vCore(o);
+          if (c.length < 1 || !/^[\p{L}\p{N}'’-]+$/u.test(c)) return false;
+          if (isCaps && /\p{Ll}/u.test(c)) return false;
+          if (!plausibleBox(o)) return false;
+          if (br && !br.owns(o)) return false;
+          // Stay inside this bubble (don't steal words from neighboring bubbles).
+          const cx = (o.x0 + o.x1) / 2;
+          const cy = (o.y0 + o.y1) / 2;
+          if (cx < reg.x0 - 4 || cx > reg.x1 + 4 || cy < reg.y0 - 4 || cy > reg.y1 + 4) return false;
+          return !ordered.some((ob) => ob !== b && ob.words.some((ow) => overlap(ow, o) > 0.25));
+        });
+      if (!vWords.length) continue;
+
+      // 1) Split a run-together / non-dict Tesseract word when 2+ Vision words lie inside it on the same row.
+      b.words = b.words.flatMap((hit) => {
+        const hc = vCore(hit);
+        if ((isWord(hc) && hit.confidence >= 80) || /\.{2,}|…/.test(hit.text)) return [hit];
+        // Never split an abnormally tall multi-line box.
+        if (hit.y1 - hit.y0 > 1.8 * medH) return [hit];
+        const inside = vWords
+          .filter(
+            (o) =>
+              o.confidence >= 85 &&
+              isValidVisionWord(o) &&
+              within(o, hit) > 0.45 * (o.x1 - o.x0) * (o.y1 - o.y0) &&
+              Math.abs((o.y0 + o.y1) / 2 - (hit.y0 + hit.y1) / 2) < 0.6 * medH,
+          )
+          .sort((p, q) => p.x0 - q.x0);
+        const joined = inside.map((o) => vCore(o).toLowerCase()).join("");
+        const lettersMatch = joined === hc.toLowerCase();
+        const allReal = inside.every((o) => isWord(vCore(o)));
+        const hasCommonPiece = inside.some((o) => common.has(vCore(o).toLowerCase()));
+        if (
+          inside.length >= 2 &&
+          hasCommonPiece &&
+          (lettersMatch || allReal) &&
+          inside.every((o, k) => k === 0 || (o.x0 >= inside[k - 1].x1 - 4 && Math.abs((o.y0 + o.y1) / 2 - (inside[k - 1].y0 + inside[k - 1].y1) / 2) < 0.5 * medH))
+        ) {
+          return inside;
+        }
+        return [hit];
+      });
+
+      // 1b) Rejoin 2-3 adjacent Tesseract pieces when a single confident Vision word spans them
+      // and matches their concatenated letters ("NO THING" → "NOTHING").
+      // Never glue valid common English phrases ("THERE IS" → "THEREIS") into non-dictionary tokens.
+      for (const o of vWords) {
+        const oc = vCore(o);
+        if (oc.length < 5 || !isValidVisionWord(o) || o.confidence < 90) continue;
+        const oLo = oc.toLowerCase();
+        const oIsReal = isWord(oc);
+        for (let i = 0; i < b.words.length; i++) {
+          let merged = false;
+          for (const span of [3, 2] as const) {
+            if (i + span > b.words.length) continue;
+            const run = b.words.slice(i, i + span);
+            if (run.slice(0, -1).some((w) => /[.!?,;:…]$/.test(w.text))) continue;
+            const runCores = run.map((w) => vCore(w).toLowerCase());
+            const joined = runCores.join("");
+            if (joined !== oLo) continue;
+            // If the merged token isn't in the dictionary, only merge when the pieces don't form
+            // a valid English bigram phrase (blocks "THERE IS" → "THEREIS").
+            if (!oIsReal) {
+              const allCommon = runCores.every((c) => common.has(c));
+              const hasBigram = runCores.some((c, k) => k > 0 && bigrams(runCores[k - 1], c) > 0);
+              if (hasBigram || (span === 2 && allCommon)) continue;
+            }
+            const insideAll = run.every((w) => {
+              const wa = Math.max(1, (w.x1 - w.x0) * (w.y1 - w.y0));
+              return within(w, o) > 0.35 * wa || overlap(w, o) > 0.15;
+            });
+            if (!insideAll) continue;
+            const lead = run[0].text.match(/^[^\p{L}\p{N}]*/u)![0];
+            const trail = run[span - 1].text.match(/[^\p{L}\p{N}]*$/u)![0];
+            b.words.splice(i, span, {
+              text: lead + oc + trail,
+              confidence: o.confidence,
+              x0: Math.min(...run.map((w) => w.x0), o.x0),
+              y0: Math.min(...run.map((w) => w.y0), o.y0),
+              x1: Math.max(...run.map((w) => w.x1), o.x1),
+              y1: Math.max(...run.map((w) => w.y1), o.y1),
+            });
+            merged = true;
+            break;
+          }
+          if (merged) break;
+        }
+      }
+
+      // 2) Repair overlapping words and fill missed words.
+      const sureHave = b.words.filter((w) => vCore(w).length >= 3 && w.confidence >= 70).length;
+      const vCleanReal = vWords.filter((o) => vCore(o).length >= 2 && isWord(vCore(o)) && o.confidence >= 85).length;
+      const canAdd = sureHave >= 1 || vCleanReal >= 2;
+      let added = false;
+      for (const o of vWords) {
+        const c = vCore(o);
+        if (!isValidVisionWord(o)) continue;
+        if (isWord(c)) visionAlts.push({ ...o });
+        const hit = b.words.find((w) => overlap(w, o) > 0.4 || touches(w, o));
+        if (hit) {
+          const hc = vCore(hit);
+          const hLo = hc.toLowerCase();
+          const cLo = c.toLowerCase();
+          const sameBare = hLo.replace(/['’]/g, "") === cLo.replace(/['’]/g, "");
+          if (hLo === cLo && hit.text.endsWith("?") && o.text.endsWith("!") && o.confidence >= 80) {
+            hit.text = hit.text.slice(0, -1) + "!";
+          } else if (
+            (cLo === hLo + "'s" || cLo === hLo + "’s" || (sameBare && /['’]/.test(c) && !/['’]/.test(hc))) &&
+            o.confidence >= 80
+          ) {
+            // Upgrade possessives & contractions when bare letters match (leave "ITS" for bigram context).
+            if (hLo !== "its") hit.text = o.text;
+          } else if (c.length >= 3 && c.length >= hc.length && !isWord(hc) && isWord(c) && hit.confidence < 85 && o.confidence >= 80) {
+            hit.text = o.text;
+            hit.confidence = o.confidence;
+          } else if (
+            c.length >= 2 &&
+            c.length >= hc.length &&
+            isWord(c) &&
+            hit.confidence < 75 &&
+            o.confidence >= 90 &&
+            hLo !== cLo &&
+            (!isWord(hc) || !common.has(hLo))
+          ) {
+            hit.text = o.text;
+            hit.confidence = o.confidence;
+          }
+          continue;
+        }
+        if (!canAdd || o.confidence < 85 || c.length < 2) continue;
+        if (b.words.some((w) => touches(w, o))) continue;
+        const cLo = c.toLowerCase();
+        const nearTwin = b.words.some((w) => {
+          const h = Math.min(w.y1 - w.y0, o.y1 - o.y0);
+          const sameRow = Math.min(w.y1, o.y1) - Math.max(w.y0, o.y0) > 0.45 * h;
+          if (!sameRow) return false;
+          const gap = Math.max(o.x0 - w.x1, w.x0 - o.x1);
+          if (gap > 0.6 * h) return false;
+          const wLo = vCore(w).toLowerCase();
+          if (wLo.length >= cLo.length + 2 && (wLo.endsWith(cLo) || wLo.startsWith(cLo))) return true;
+          if (wLo.length === cLo.length && wLo.length >= 3) {
+            let diffs = 0;
+            for (let k = 0; k < wLo.length; k++) if (wLo[k] !== cLo[k]) diffs++;
+            if (diffs <= 1) return true;
+          }
+          return false;
+        });
+        if (nearTwin) continue;
+        b.words.push(o);
+        added = true;
+      }
+      // Keep words sorted top-to-bottom by line, left-to-right within each line.
+      if (added) {
+        const bLines: WordBox[][] = [];
+        for (const w of [...b.words].sort((p, q) => (p.y0 + p.y1) / 2 - (q.y0 + q.y1) / 2)) {
+          const cy = (w.y0 + w.y1) / 2;
+          const wh = w.y1 - w.y0;
+          const row = bLines.find((r) => {
+            const rcy = r.reduce((s, x) => s + (x.y0 + x.y1) / 2, 0) / r.length;
+            const rh = r.reduce((s, x) => s + (x.y1 - x.y0), 0) / r.length;
+            return Math.abs(cy - rcy) < 0.55 * Math.min(wh, rh);
+          });
+          if (row) row.push(w);
+          else bLines.push([w]);
+        }
+        bLines.sort((p, q) => Math.min(...p.map((w) => w.y0)) - Math.min(...q.map((w) => w.y0)));
+        for (const row of bLines) row.sort((p, q) => p.x0 - q.x0);
+        b.words = bLines.flat();
+      }
+      // 2b) Drop stray 1-letter Tesseract ghost ("WALKED A WITH OUR FRIEND") when Vision
+      // cleanly matches neighboring words, sees no ink in that gap, and bigrams strongly prefer the pair.
+      if (b.words.length >= 4) {
+        const matchedCount = b.words.filter((w) => vWords.some((o) => overlap(w, o) > 0.35 && vCore(w).toLowerCase() === vCore(o).toLowerCase())).length;
+        if (matchedCount >= 3) {
+          for (let i = b.words.length - 2; i >= 1; i--) {
+            const w = b.words[i];
+            const c = vCore(w);
+            if (c.length !== 1 || /^[I]$/i.test(c) || /[.!?…,:;]$/.test(w.text) || w.confidence >= 78) continue;
+            if (vWords.some((o) => touches(w, o))) continue;
+            const prev = b.words[i - 1];
+            const next = b.words[i + 1];
+            const prevLo = vCore(prev).toLowerCase();
+            const nextLo = vCore(next).toLowerCase();
+            if (!prevLo || !nextLo) continue;
+            const prevOk = vWords.some((o) => touches(prev, o) && vCore(o).toLowerCase() === prevLo);
+            const nextOk = vWords.some((o) => touches(next, o) && vCore(o).toLowerCase() === nextLo);
+            const badBefore = new Set(["with", "to", "of", "in", "for", "from", "at", "on", "by", "into", "about", "the", "our", "my", "his", "her", "your", "their"]);
+            if (prevOk && nextOk && ((bigrams(prevLo, nextLo) >= 3 && bigrams(c.toLowerCase(), nextLo) === 0) || (c.toLowerCase() === "a" && badBefore.has(nextLo)))) {
+              b.words.splice(i, 1);
+            }
+          }
+        }
+      }
+    }
+
+    // 3) Full-page Apple Vision rescue (1 fast RGB call per page): repairs clipped opening/closing
+    // bubble words ("m still looking for it" → "I'm still looking for it") and rescues any
+    // complete multi-word speech bubble missed by bubble segmentation.
+    if (visionFailures < 3) {
+      const fpScale = Math.min(1, 768 / Math.max(1, width, height));
+      const fpc = new OffscreenCanvas(Math.max(1, Math.round(width * fpScale)), Math.max(1, Math.round(height * fpScale)));
+      const fpctx = fpc.getContext("2d")!;
+      fpctx.imageSmoothingQuality = "high";
+      fpctx.drawImage(bmp, 0, 0, width, height, 0, 0, fpc.width, fpc.height);
+      const fpBlob = await fpc.convertToBlob({ type: "image/png" });
+      const fpLines = await recognizeWithVision(visionUrl, fpBlob, fpScale, 0, 0);
+      const fpWords = fpLines.flatMap((l) => l.words).filter((o) => plausibleBox(o));
+      // 3a) Repair clipped first/last word of a bubble when full-page Vision reads the complete word.
+      for (const b of ordered) {
+        if (!b.words.length) continue;
+        for (const edgeIdx of [0, b.words.length - 1]) {
+          const w = b.words[edgeIdx];
+          const wc = vCore(w);
+          const wLo = wc.toLowerCase();
+          if (!wc || wc.length > 3 || isWord(wc)) continue;
+          const match = fpWords.find((o) => {
+            const oc = vCore(o);
+            const oLo = oc.toLowerCase();
+            if (o.confidence < 90 || oc.length <= wc.length || !isWord(oc)) return false;
+            if (capsPage && /\p{Ll}/u.test(oc)) return false;
+            if (!oLo.endsWith(wLo) && !oLo.startsWith(wLo)) return false;
+            const h = Math.min(w.y1 - w.y0, o.y1 - o.y0);
+            const sameRow = Math.min(w.y1, o.y1) - Math.max(w.y0, o.y0) > 0.4 * h;
+            const xClose = Math.max(o.x0 - w.x1, w.x0 - o.x1) < 0.8 * h;
+            return sameRow && xClose;
+          });
+          if (match) {
+            const trail = w.text.match(/[^\p{L}\p{N}]*$/u)![0];
+            w.text = vCore(match) + (/[.!?,;:…]$/.test(match.text) ? "" : trail);
+            w.x0 = Math.min(w.x0, match.x0);
+            w.y0 = Math.min(w.y0, match.y0);
+            w.x1 = Math.max(w.x1, match.x1);
+            w.y1 = Math.max(w.y1, match.y1);
+            w.confidence = Math.max(w.confidence, match.confidence);
+          }
+        }
+      }
+      // 3b) Rescue completely missed speech bubbles (>= 3 clean real dictionary words at normal lettering height).
+      const missedLines = fpLines
+        .map((l) => {
+          const kept = l.words.filter((o) => {
+            const c = vCore(o);
+            const h = o.y1 - o.y0;
+            if (!c || o.confidence < 90 || !isWord(c)) return false;
+            if (capsPage && /\p{Ll}/u.test(c)) return false;
+            if (pageH > 0 && (h < 0.55 * pageH || h > 1.85 * pageH)) return false;
+            return !ordered.some((b) => b.words.some((w) => touches(w, o)));
+          });
+          return kept.length ? { words: kept, ...unionBox(kept) } : null;
+        })
+        .filter((l): l is LineBox => Boolean(l));
+      if (missedLines.length) {
+        const rescued = groupBubbles(missedLines).filter((b) => {
+          const realLong = b.words.filter((w) => vCore(w).length >= 2 && isWord(vCore(w)));
+          const letters = b.words.map((w) => vCore(w)).join("").length;
+          return realLong.length >= 3 && letters >= 12 && !statusBar(b) && !lowercaseScrap(b);
+        });
+        if (rescued.length) {
+          ordered.push(...rescued);
+          const reordered = readingOrder(ordered);
+          ordered.splice(0, ordered.length, ...reordered);
+        }
+      }
+    }
+  }
+  bmp.close();
+  // Contextual English bigram rescoring: resolves real-word-for-real-word OCR slips
+  // ("COME MERE" → "COME HERE", "ANY DAY" → "AND DAY", "OUR WATER" → "OUR LETTER")
+  // using competing OCR passes (including eng_comic & Apple Vision) and 1-letter visual neighbors.
+  const allRawAlts = bubbleResults.flatMap((r) => [...r.raw.flat(), ...r.alts]);
+  const cleanCoreWord = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  // Strict same-word box match for Vision bigram/LLM overrides: requires genuine IoU overlap
+  // and comparable word length so a short nearby word ("you") can never replace a long word ("outstanding").
+  const vSameBox = (a: WordBox, b: WordBox) => {
+    if (overlap(a, b) <= 0.45) return false;
+    const la = cleanCoreWord(a.text).length;
+    const lb = cleanCoreWord(b.text).length;
+    return Math.abs(la - lb) <= 2;
+  };
+  for (const b of ordered) {
+    const alts = new Map<WordBox, WordBox[]>();
+    const trusted = new Map<WordBox, WordBox[]>();
+    for (const w of b.words) {
+      const hits = allRawAlts.filter((o) => overlap(w, o) > 0.45);
+      if (hits.length) alts.set(w, hits);
+      const vHits = visionAlts.filter((o) => vSameBox(w, o));
+      if (vHits.length) trusted.set(w, vHits);
+    }
+    rescoreWordsWithBigrams(b.words, alts, bigrams, isWord, common, capsPage, trusted);
+  }
+  // 4) Cleanup comic border artifacts & tiny mixed-case background sign scraps on all-caps pages.
+  for (let bi = ordered.length - 1; bi >= 0; bi--) {
+    const b = ordered[bi];
+    // Drop isolated mixed-case background sign scraps on all-caps comic pages.
+    if (capsPage && b.words.length <= 5 && /^[a-z]{2,}$/.test(b.words[0].text)) {
+      const hasBubble = bubbleResults.some(
+        (r) =>
+          !r.dropped &&
+          b.words.every((w) => {
+            const cx = (w.x0 + w.x1) / 2;
+            const cy = (w.y0 + w.y1) / 2;
+            return cx >= r.region.x0 && cx <= r.region.x1 && cy >= r.region.y0 && cy <= r.region.y1;
+          }),
+      );
+      if (!hasBubble) {
+        ordered.splice(bi, 1);
+        continue;
+      }
+    }
+    for (let i = 0; i < b.words.length; i++) {
+      const w = b.words[i];
+      // Strip stray decorative border '*' at start/end of comic words ("*HE", "STORM.*")
+      // while leaving censored words ("F***") untouched.
+      if (/^\*(?=\p{L})/u.test(w.text)) w.text = w.text.replace(/^\*+/, "");
+      if (/(?<=[.!?,;:"'”’\p{L}])\*+$/u.test(w.text) && !/\*{2,}/.test(w.text)) w.text = w.text.replace(/\*+$/, "");
+      // "DAY I." → "DAY 1." (plain bar 1 read as capital I after DAY/PART/BOOK/CHAPTER/LEVEL).
+      if (i > 0 && /^I[.!?,:;]*$/.test(w.text)) {
+        const prev = b.words[i - 1].text.replace(/[^\p{L}]/gu, "").toUpperCase();
+        if (["DAY", "PART", "BOOK", "CHAPTER", "LEVEL", "STAGE", "ROUND", "PHASE"].includes(prev) && (/[.!?,:;]$/.test(w.text) || i === b.words.length - 1)) {
+          w.text = "1" + w.text.slice(1);
+        }
+      }
+    }
+  }
+  // 5) Constrained on-device LLM disambiguation (macOS FoundationModels via vision-ocr POST /choose):
+  // Only invoked for rare unresolved real-word disagreements between Tesseract and Apple Vision
+  // where the model can ONLY pick A or B (zero hallucination possible).
+  if (visionUrl && visionAlts.length) {
+    const cleanCore = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    const pending: { w: WordBox; altText: string; sentence: string; a: string; b: string }[] = [];
+    for (const b of ordered) {
+      if (b.words.length < 3) continue;
+      for (let i = 0; i < b.words.length; i++) {
+        if (pending.length >= 6) break;
+        const w = b.words[i];
+        const wc = cleanCore(w.text);
+        const wLo = wc.toLowerCase();
+        if (wc.length < 2 || !/^[a-z']+$/i.test(wLo) || !isWord(wc)) continue;
+        const vHit = visionAlts.find((o) => {
+          if (!vSameBox(w, o)) return false;
+          const oc = cleanCore(o.text);
+          const oLo = oc.toLowerCase();
+          if (oc.length < 3 || !/^[a-z']+$/i.test(oLo) || oLo === wLo || !isWord(oc)) return false;
+          if (capsPage && /\p{Ll}/u.test(oc)) return false;
+          if (Math.abs(oc.length - wc.length) > 2) return false;
+          // Skip obvious left-edge Vision truncations ("THAT" vs "HAT", "AT" vs "A").
+          if (wc.length > oc.length && (wLo.endsWith(oLo) || wLo.startsWith(oLo))) return false;
+          return true;
+        });
+        if (!vHit) continue;
+        const prevLo = i > 0 ? cleanCore(b.words[i - 1].text).toLowerCase() : "";
+        const nextLo = i + 1 < b.words.length ? cleanCore(b.words[i + 1].text).toLowerCase() : "";
+        const bgScore = (prevLo ? bigrams(prevLo, wLo) : 0) + (nextLo ? bigrams(wLo, nextLo) : 0);
+        if (bgScore >= 6 && w.confidence >= 88) continue;
+        const sent = b.words.map((x, idx) => (idx === i ? "___" : x.text)).join(" ");
+        pending.push({ w, altText: cleanCore(vHit.text), sentence: sent, a: wc, b: cleanCore(vHit.text) });
+      }
+    }
+    if (pending.length) {
+      const choices = await chooseWithLocalLlm(
+        visionUrl,
+        pending.map((p) => ({ sentence: p.sentence, a: p.a, b: p.b })),
+      );
+      if (choices) {
+        pending.forEach((p, idx) => {
+          if (choices[idx] !== "B") return;
+          const c = cleanCore(p.w.text);
+          const at = p.w.text.indexOf(c);
+          if (at < 0) return;
+          const repl =
+            c === c.toUpperCase()
+              ? p.altText.toUpperCase()
+              : /^\p{Lu}/u.test(c)
+                ? p.altText[0].toUpperCase() + p.altText.slice(1).toLowerCase()
+                : p.altText.toLowerCase();
+          p.w.text = p.w.text.slice(0, at) + repl + p.w.text.slice(at + c.length);
+        });
+      }
+    }
+  }
+  trimWordOverlaps(ordered);
   const allWords = ordered.flatMap((b) => b.words);
   const confidence = allWords.length ? allWords.reduce((s, w) => s + w.confidence, 0) / allWords.length : 0;
   const coverage: PageCoverage = {
@@ -1838,13 +2564,153 @@ async function readComicPage(pool: Pool, img: Blob): Promise<Omit<OcrPageResult,
 }
 
 /**
+ * A large two-letter fragment outside a balloon can be the middle of a
+ * repeated sound effect. Isolate bright yellow lettering, allowing
+ * for a small tilt. Require the same whole word on both lines.
+ */
+async function repeatedSound(pool: Pool, bmp: ImageBitmap, w: WordBox, isWord: IsWord): Promise<WordBox[]> {
+  const h = w.y1 - w.y0;
+  const up = 48 / h;
+  const canvas = new OffscreenCanvas(380, 210);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(190, 105);
+  ctx.rotate(0.07);
+  ctx.scale(up, up);
+  ctx.translate(-w.x0 - h, -w.y0);
+  ctx.drawImage(bmp, 0, 0);
+  const toPage = ctx.getTransform().inverse();
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  let ink = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const yellow = Math.min(d[i], d[i + 1]);
+    const bright = yellow > 180 && d[i + 2] < yellow - 60;
+    if (bright) ink++;
+    d[i] = d[i + 1] = d[i + 2] = bright ? 0 : 255;
+  }
+  if (ink < 0.08 * canvas.width * canvas.height) return [];
+  ctx.putImageData(img, 0, 0);
+  const page = await pool.recognize(await canvas.convertToBlob({ type: "image/png" }), PSM.SINGLE_BLOCK);
+  const words = linesFrom(page, 1).flatMap((l) => l.words);
+  const [a, b] = words;
+  if (words.length !== 2 || a.text !== b.text || !isWord(a.text) || !a.text.includes(w.text) || a.text.length < 4 || a.y1 - b.y0 > 0.25 * (a.y1 - a.y0)) return [];
+  return words.map((o) => {
+    // With the crop rotated, the two other corners give the vertical bounds.
+    const start = toPage.transformPoint({ x: o.x0, y: o.y0 });
+    const end = toPage.transformPoint({ x: o.x1, y: o.y1 });
+    const top = toPage.transformPoint({ x: o.x1, y: o.y0 });
+    const bottom = toPage.transformPoint({ x: o.x0, y: o.y1 });
+    return { ...o, x0: start.x, y0: top.y, x1: end.x, y1: bottom.y };
+  });
+}
+
+/** Check suspicious word boundaries against the independent whole-page reads. */
+function checkComicBoxes(bubbles: Bubble[], reads: WordBox[][], isWord: IsWord): void {
+  const page = reads.flat();
+  for (const b of bubbles) {
+    for (let i = 0; i < b.words.length; i++) {
+      const w = b.words[i];
+      const next = b.words[i + 1];
+      const h = w.y1 - w.y0;
+      const level = (p: WordBox) => Math.abs(p.y0 + p.y1 - w.y0 - w.y1) < h * 0.6;
+      const agrees = (p: WordBox) => reads.every((r) => r.some((o) => o.text === p.text && o.confidence >= 85 && overlap(o, p) > 0.7));
+
+      // A split COUNT / ING was corrected to COUNTING twice. Only join boxes
+      // when the page reads see one word spanning both, never two real repeats.
+      if (next && w.text === next.text && /^[A-Z]{4,}$/.test(w.text) && level(next)) {
+        const both = unionBox([w, next]);
+        const whole = page.find((p) => p.text === w.text && overlap(p, { ...w, ...both }) > 0.8 && agrees(p));
+        if (whole) {
+          Object.assign(w, whole);
+          b.words.splice(i + 1, 1);
+        }
+      }
+      // The joined read supplied AND...WELL to the box for AND... alone.
+      if (next && level(next) && w.text.endsWith("..." + next.text)) {
+        const first = w.text.slice(0, -next.text.length);
+        if (reads.every((r) => r.some((p) => p.text === first && overlap(p, w) > 0.45))) w.text = first;
+      }
+      // Only the last letter of a word was boxed. Restore the missing tap area
+      // without extending it over another word.
+      if (/^[A-Z]{3,}$/.test(w.text) && w.x1 - w.x0 < h * w.text.length * 0.5) {
+        const full = page.find((p) => p.text === w.text && level(p) && Math.abs(p.x1 - w.x1) < h * 0.25 &&
+          p.x0 < w.x0 - h && agrees(p) && !b.words.some((o) => o !== w && overlap(p, o) > 0.1));
+        if (full) {
+          w.x0 = full.x0;
+          b.x0 = Math.min(b.x0, w.x0);
+        }
+      }
+      // A digit clipped from the left edge of a caption ("2 PART"):
+      // a page word ends there and the same following word anchors the line.
+      if (/^\d$/.test(w.text) && next && level(next) && !b.words.some((o) => level(o) && o.x0 < w.x0)) {
+        for (const read of reads) {
+          const full = read.find((p, j) => /^[A-Z]{3,}$/.test(p.text) && isWord(p.text) && p.confidence >= 60 &&
+            level(p) && p.x0 < w.x0 - h && Math.abs(p.x1 - w.x1) < h * 0.25 &&
+            read[j + 1]?.text === next.text && overlap(read[j + 1], next) > 0.4);
+          if (full) {
+            Object.assign(w, full);
+            Object.assign(b, unionBox(b.words));
+            break;
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Quick check on a binarized bubble crop: are there letter-sized dark blobs outside all word boxes? */
+function hasUncoveredInk(crop: { canvas: OffscreenCanvas; sx: number; sy: number; up: number }, words: WordBox[]): boolean {
+  if (!words.length) return true;
+  const { canvas, sx, sy, up } = crop;
+  const W = canvas.width;
+  const H = canvas.height;
+  const toCrop = (w: WordBox) => ({ x0: (w.x0 - sx) * up, y0: (w.y0 - sy) * up, x1: (w.x1 - sx) * up, y1: (w.y1 - sy) * up });
+  const boxes = words.map(toCrop);
+  const hs = boxes.map((b) => b.y1 - b.y0).sort((a, b) => a - b);
+  const lh = hs[hs.length >> 1];
+  if (!lh) return true;
+  const data = canvas.getContext("2d")!.getImageData(0, 0, W, H).data;
+  const dark = (i: number) => data[i * 4] < 128;
+  const seen = new Uint8Array(W * H);
+  const pad = lh * 0.15;
+  const covered = (cx: number, cy: number) => boxes.some((w) => cx >= w.x0 - pad && cx <= w.x1 + pad && cy >= w.y0 - pad && cy <= w.y1 + pad);
+  const stack: number[] = [];
+  let free = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (seen[i] || !dark(i)) continue;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0, n = 0;
+    stack.push(i);
+    seen[i] = 1;
+    while (stack.length) {
+      const p = stack.pop()!;
+      const x = p % W;
+      const y = (p - x) / W;
+      n++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      for (const q of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, p - W, p + W]) if (q >= 0 && q < W * H && !seen[q] && dark(q)) { seen[q] = 1; stack.push(q); }
+    }
+    const bh = y1 - y0 + 1;
+    const bw = x1 - x0 + 1;
+    if (bh >= lh * 0.55 && bh <= lh * 1.3 && bw <= lh * 2.5 && n >= lh * 0.6 && !covered((x0 + x1) / 2, (y0 + y1) / 2)) {
+      if (++free >= 2 || bw >= lh * 1.5) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Lines of lettering in a bubble crop (already thresholded black on white) that none of the reads
  * gave a word for: dark letter-sized blobs no word box covers, grouped into rows, each row read
  * again alone (PSM single line). Only real words read surely come back, in page pixels.
  */
-async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: number; sy: number; up: number }, lines: LineBox[], anyRead: WordBox[], isWord: IsWord): Promise<LineBox[]> {
+async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: number; sy: number; up: number }, lines: LineBox[], anyRead: WordBox[], isWord: IsWord, allowSingle = false): Promise<LineBox[]> {
   const words = lines.flatMap((l) => l.words);
-  if (words.length < 2) return [];
+  if (words.length < 2 && !allowSingle) return [];
   const { canvas, sx, sy, up } = crop;
   const W = canvas.width;
   const H = canvas.height;
@@ -1911,14 +2777,24 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
     const ch = Math.min(H, Math.ceil(row.y1 + m)) - cy0;
     // Read at about 36px and 48px lettering, where Tesseract reads best (the crop is often far
     // bigger). A real word both sizes read alike is kept; one read alone has to be sure.
-    const readAt = async (px: number) => {
+    const readAt = async (px: number, skew = 0) => {
       const k = Math.min(1, px / lh);
-      const sub = new OffscreenCanvas(Math.round(cw * k) + 40, Math.round(ch * k) + 40);
+      const padX = 20 + (skew ? Math.ceil(ch * k * Math.abs(skew) * 0.6) : 0);
+      const sub = new OffscreenCanvas(Math.round(cw * k) + padX * 2, Math.round(ch * k) + 40);
       const sctx = sub.getContext("2d")!;
       sctx.fillStyle = "#fff";
       sctx.fillRect(0, 0, sub.width, sub.height);
       sctx.imageSmoothingQuality = "high";
-      sctx.drawImage(canvas, cx0, cy0, cw, ch, 20, 20, cw * k, ch * k);
+      if (skew) {
+        sctx.save();
+        sctx.translate(sub.width / 2, sub.height / 2);
+        sctx.transform(1, 0, skew, 1, 0, 0);
+        sctx.translate(-sub.width / 2, -sub.height / 2);
+        sctx.drawImage(canvas, cx0, cy0, cw, ch, padX, 20, cw * k, ch * k);
+        sctx.restore();
+      } else {
+        sctx.drawImage(canvas, cx0, cy0, cw, ch, padX, 20, cw * k, ch * k);
+      }
       // Only the row: the foot of the line above, in its margin, made the read come back empty
       // ("HIM." under a bold "DESTROY").
       const top = 20 + Math.max(0, row.y0 - 0.2 * lh - cy0) * k;
@@ -1928,7 +2804,7 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
       const d = await pool.recognize(await sub.convertToBlob({ type: "image/png" }), PSM.SINGLE_LINE);
       return linesFrom(d, 1)
         .flatMap((l) => l.words)
-        .map((w) => ({ ...w, x0: ((w.x0 - 20) / k + cx0) / up + sx, x1: ((w.x1 - 20) / k + cx0) / up + sx, y0: ((w.y0 - 20) / k + cy0) / up + sy, y1: ((w.y1 - 20) / k + cy0) / up + sy }));
+        .map((w) => ({ ...w, x0: ((w.x0 - padX) / k + cx0) / up + sx, x1: ((w.x1 - padX) / k + cx0) / up + sx, y0: ((w.y0 - 20) / k + cy0) / up + sy, y1: ((w.y1 - 20) / k + cy0) / up + sy }));
     };
     const [a, b] = [await readAt(36), await readAt(48)];
     const coreOf = (t: string) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
@@ -1946,6 +2822,17 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
     if (!got.length && a.some((w) => real(w) && !again(w))) {
       const c = await readAt(28);
       got = a.filter((w) => real(w) && !again(w) && c.some((o) => same(w, o) && Math.max(w.confidence, o.confidence) >= 60));
+    }
+    // At the foot of an undetected balloon, an italic exclamatory word may have a faint
+    // exclamation point. Require three matching reads of the letters.
+    if (allowSingle && !got.length && a.length === 1 && b.length === 1 && real(a[0]) && same(a[0], b[0]) && /^[A-Z]{4,}!$/.test(b[0].text)) {
+      const check = await readAt(32);
+      if (check.length === 1 && same(b[0], check[0])) got = b;
+    }
+    // Heavy italic emphasis words that failed upright reads ("LIVE", "CARRY"): retry de-slanted (+0.18).
+    if (!got.length) {
+      const [sa, sb] = [await readAt(36, 0.18), await readAt(48, 0.18)];
+      got = sa.filter((w) => real(w) && !again(w) && (w.confidence >= 85 || sb.some((o) => same(w, o) && Math.max(w.confidence, o.confidence) >= 65)));
     }
     if (got.length) out.push({ words: got, x0: Math.min(...got.map((w) => w.x0)), y0: Math.min(...got.map((w) => w.y0)), x1: Math.max(...got.map((w) => w.x1)), y1: Math.max(...got.map((w) => w.y1)) });
   }
@@ -1981,7 +2868,13 @@ async function secondLook(
    * The box read again as one line of ~40px lettering (or `size`), dark on white; words come back
    * in page pixels. `bold` thickens the strokes by that many pixels each way.
    */
-  const closeUp = async (b: { x0: number; y0: number; x1: number; y1: number }, dark: boolean, size = 40, bold = 0): Promise<WordBox[] | null> => {
+  const closeUp = async (
+    b: { x0: number; y0: number; x1: number; y1: number },
+    dark: boolean,
+    size = 40,
+    bold = 0,
+    opts?: { skew?: number; rotateAuto?: boolean },
+  ): Promise<WordBox[] | null> => {
     const h = b.y1 - b.y0;
     const m = h * 0.35;
     const sx = Math.max(0, b.x0 - m);
@@ -1990,13 +2883,24 @@ async function secondLook(
     const sh = Math.min(bmp.height - sy, h + 2 * m);
     if (sw <= 0 || sh <= 0 || h <= 0) return null;
     const up = size / h;
-    const c = new OffscreenCanvas(Math.round(sw * up) + 40, Math.round(sh * up) + 40);
+    const skew = opts?.skew ?? 0;
+    const padX = 20 + (skew ? Math.ceil(sh * up * Math.abs(skew) * 0.6) : 0);
+    const c = new OffscreenCanvas(Math.round(sw * up) + padX * 2, Math.round(sh * up) + 40);
     const ctx = c.getContext("2d")!;
     ctx.fillStyle = dark ? "#000" : "#fff";
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.imageSmoothingQuality = "high";
     ctx.filter = "grayscale(1)";
-    ctx.drawImage(bmp, sx, sy, sw, sh, 20, 20, sw * up, sh * up);
+    if (skew) {
+      ctx.save();
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.transform(1, 0, skew, 1, 0, 0);
+      ctx.translate(-c.width / 2, -c.height / 2);
+      ctx.drawImage(bmp, sx, sy, sw, sh, padX, 20, sw * up, sh * up);
+      ctx.restore();
+    } else {
+      ctx.drawImage(bmp, sx, sy, sw, sh, padX, 20, sw * up, sh * up);
+    }
     if (dark) {
       ctx.filter = "invert(1)";
       ctx.drawImage(c, 0, 0);
@@ -2010,10 +2914,14 @@ async function secondLook(
       for (let dx = -bold; dx <= bold; dx++) for (let dy = -bold; dy <= bold; dy++) if (dx || dy) ctx.drawImage(copy, dx, dy);
       ctx.globalCompositeOperation = "source-over";
     }
-    const data = await pool.recognize(await c.convertToBlob({ type: "image/png" }), PSM.SINGLE_LINE);
+    const data = await pool.recognize(
+      await c.convertToBlob({ type: "image/png" }),
+      PSM.SINGLE_LINE,
+      opts?.rotateAuto ? { rotateAuto: true } : undefined,
+    );
     return linesFrom(data, 1)
       .flatMap((l) => l.words)
-      .map((r) => ({ ...r, x0: sx + (r.x0 - 20) / up, x1: sx + (r.x1 - 20) / up, y0: sy + (r.y0 - 20) / up, y1: sy + (r.y1 - 20) / up }));
+      .map((r) => ({ ...r, x0: sx + (r.x0 - padX) / up, x1: sx + (r.x1 - padX) / up, y0: sy + (r.y0 - 20) / up, y1: sy + (r.y1 - 20) / up }));
   };
   const sameLine = (a: WordBox, b: WordBox) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && b.x0 > a.x0;
   // A word that lost a letter next to a wide gap on its line ("animal preserve" read as
@@ -2119,6 +3027,22 @@ async function secondLook(
           // right larger with its strokes thickened. Only an unsure non-word, and only a sure real
           // word at most two letters off: a name read surely stays as it is.
           if (w.confidence >= 80) return;
+          // Heavy comic italics or tilted crops that misread upright can read cleanly when
+          // horizontally de-slanted (+0.18 shear) or auto-deskewed via Tesseract's gradient check.
+          const wantsCaps = /^\p{Lu}+$/u.test(core(w.text).replace(/[^\p{L}]/gu, ""));
+          for (const opts of [{ skew: 0.18 }, { rotateAuto: true }]) {
+            const read = await closeUp(w, onDark(w), 48, 0, opts);
+            const hit = read?.length === 1 ? read[0] : null;
+            if (
+              hit &&
+              hit.confidence >= 80 &&
+              isWord(core(hit.text)) &&
+              (!wantsCaps || !/\p{Ll}/u.test(core(hit.text))) &&
+              editDistance(letters(hit.text), was) <= 2
+            ) {
+              return replaceCore(w, hit.text);
+            }
+          }
           for (const size of [56, 72, 88]) {
             const read = await closeUp(w, onDark(w), size, Math.round(size / 20));
             const hit = read?.length === 1 ? read[0] : null;
@@ -2178,8 +3102,19 @@ async function secondLook(
       return ink(prev.x1 + 1, w.y0, w.x0 - 1, w.y1) > 0.08 ? [{ g, prev, w }] : [];
     }),
   );
+  // A word read as two unsure halves a narrow space apart, the second no word:
+  // read the two again together; one real word with the letters of both takes their place.
+  const halves = groups.flatMap((g) =>
+    g.flatMap((w, i) => {
+      const prev = g[i - 1];
+      if (!prev || !sameLine(prev, w) || prev.confidence >= 60 || w.confidence >= 60 || isWord(core(w.text))) return [];
+      const h = Math.min(prev.y1 - prev.y0, w.y1 - w.y0);
+      if (!/^\p{L}{2,}$/u.test(core(prev.text)) || !/^\p{L}{2,}/u.test(core(w.text)) || w.x0 - prev.x1 > h * 0.8) return [];
+      return [{ g, prev, w }];
+    }),
+  );
   // A lone digit between words, which no sentence of words has as a number: a bold word read as
-  // one figure ("YES," read "3," in "MMMF YES, MA'AM."). Read again on its own,
+  // one figure ("YES," read "3," in "WELL, YES, INDEED."). Read again on its own,
   // a real word replaces it.
   const figures = groups.flatMap((g) =>
     g.flatMap((w, i) => {
@@ -2221,6 +3156,17 @@ async function secondLook(
       w.y1 = Math.max(prev.y1, w.y1);
       joined.push({ g, prev });
     }),
+    ...halves.map(async ({ g, prev, w }) => {
+      const read = await closeUp({ x0: prev.x0, y0: Math.min(prev.y0, w.y0), x1: w.x1, y1: Math.max(prev.y1, w.y1) }, onDark(w));
+      if (!read || read.length !== 1 || read[0].confidence < 60 || !isWord(core(read[0].text))) return;
+      if (letters(read[0].text).length < letters(prev.text).length + letters(w.text).length) return;
+      w.text = prev.text.match(/^[^\p{L}\p{N}]*/u)![0] + core(read[0].text) + w.text.match(/[^\p{L}\p{N}]*$/u)![0];
+      w.confidence = read[0].confidence;
+      w.x0 = prev.x0;
+      w.y0 = Math.min(prev.y0, w.y0);
+      w.y1 = Math.max(prev.y1, w.y1);
+      joined.push({ g, prev });
+    }),
     ...figures.map(async (w) => {
       const h = w.y1 - w.y0;
       for (const box of [w, { ...w, x0: w.x0 - h * 0.6, x1: w.x1 + h * 0.6 }, { ...w, x0: Math.max(before(w)?.x1 ?? 0, w.x0 - h * 1.5) }]) {
@@ -2234,26 +3180,35 @@ async function secondLook(
       }
     }),
     ...lead.map(async ({ g, w, box, after }) => {
-      const read = await closeUp(box, onDark(w));
-      if (mend) for (const r of read ?? []) r.text = mend(r.text) ?? r.text;
-      if (!read || read.length < 2 || letters((after ? read[0] : read.at(-1)!).text) !== letters(w.text)) return;
-      const add = after ? read.slice(1) : read.slice(0, -1);
-      // Real words, in the group's own case (a bubble's outline or tail reads "A.", "Ah", "i", "our"),
-      // of three letters or more when one alone ("NO", "ER"), and none the group has beside them already.
-      const ls = g.map((o) => o.text).join("").replace(/[^\p{L}]/gu, "");
-      const caps = ls.length >= 8 && ls.replace(/[^\p{Lu}]/gu, "").length >= 0.75 * ls.length;
-      const h = w.y1 - w.y0;
-      // (Any bubble's: a word another bubble has under it, or a piece of one, is that bubble's.)
-      const there = (r: WordBox) =>
-        words.some((o) => (g.includes(o) ? letters(o.text) === letters(r.text) : letters(o.text).includes(letters(r.text))) && Math.abs((o.y0 + o.y1) / 2 - (w.y0 + w.y1) / 2) < 2.5 * h && Math.min(o.x1, r.x1) > Math.max(o.x0, r.x0));
-      const fits = (r: WordBox, k: number) =>
-        r.confidence >= 60 &&
-        isWord(core(r.text)) &&
-        (!caps || !/\p{Ll}/u.test(r.text)) &&
-        (letters(r.text).length >= (add.length === 1 ? 3 : 2) || (/^[AI]$/i.test(letters(r.text)) && k > 0 && k < add.length - 1)) &&
-        !there(r) &&
-        (after ? r.x0 >= w.x1 - 2 : r.x1 <= w.x0 + 2);
-      if (add.every(fits)) led.push({ g, w, add, after });
+      for (const opts of [undefined, { skew: 0.18 }] as const) {
+        const read = await closeUp(box, onDark(w), opts ? 48 : 40, 0, opts);
+        if (mend) for (const r of read ?? []) r.text = mend(r.text) ?? r.text;
+        if (!read || read.length < 2 || letters((after ? read[0] : read.at(-1)!).text) !== letters(w.text)) continue;
+        // Scraps of the bubble's outline at the far end of the room: unsure non-words there are left out.
+        const scrap = (r: WordBox) => r.confidence < 50 && !isWord(core(r.text));
+        let add = after ? read.slice(1) : read.slice(0, -1);
+        if (after) while (add.length > 1 && scrap(add.at(-1)!)) add = add.slice(0, -1);
+        else while (add.length > 1 && scrap(add[0])) add = add.slice(1);
+        // Real words, in the group's own case (a bubble's outline or tail reads "A.", "Ah", "i", "our"),
+        // of three letters or more when one alone ("NO", "ER"), and none the group has beside them already.
+        const ls = g.map((o) => o.text).join("").replace(/[^\p{L}]/gu, "");
+        const caps = ls.length >= 8 && ls.replace(/[^\p{Lu}]/gu, "").length >= 0.75 * ls.length;
+        const h = w.y1 - w.y0;
+        // (Any bubble's: a word another bubble has under it, or a piece of one, is that bubble's.)
+        const there = (r: WordBox) =>
+          words.some((o) => (g.includes(o) ? letters(o.text) === letters(r.text) : letters(o.text).includes(letters(r.text))) && Math.abs((o.y0 + o.y1) / 2 - (w.y0 + w.y1) / 2) < 2.5 * h && Math.min(o.x1, r.x1) > Math.max(o.x0, r.x0));
+        const fits = (r: WordBox, k: number) =>
+          (r.confidence >= 60 || (r.confidence >= 50 && letters(r.text).length >= 6)) &&
+          isWord(core(r.text)) &&
+          (!caps || !/\p{Ll}/u.test(r.text)) &&
+          (letters(r.text).length >= (add.length === 1 ? 3 : 2) || (/^[AI]$/i.test(letters(r.text)) && k > 0 && k < add.length - 1)) &&
+          !there(r) &&
+          (after ? r.x0 >= w.x1 - 2 : r.x1 <= w.x0 + 2);
+        if (add.every(fits)) {
+          led.push({ g, w, add, after });
+          return;
+        }
+      }
     }),
     ...pieces.map(async ({ w, word, first, last }) => {
       const read = await closeUp({ x0: first.x0, y0: Math.min(first.y0, last.y0), x1: last.x1, y1: Math.max(first.y1, last.y1) }, onDark(word));
@@ -2377,6 +3332,16 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
     if (w.x1 - w.x0 < 0.35 * (w.y1 - w.y0)) return false;
     return realBeside(w).some((o) => Math.abs(o.y0 - w.y0) <= t && Math.abs(o.y1 - w.y1) <= t);
   };
+  // An "I" in the space between two words of a line, with no room for a word of its own there: the
+  // gap between them is a word space, and the "I" a speck or glint in it. A real "I" between two
+  // words takes a space either side and its own width, about a letter's height in all.
+  const squeezed = (w: WordBox) => {
+    const h = w.y1 - w.y0;
+    const beside = realBeside(w);
+    const left = beside.filter((o) => o.x1 <= w.x1).sort((a, b) => b.x1 - a.x1)[0];
+    const right = beside.filter((o) => o.x0 >= w.x0).sort((a, b) => a.x0 - b.x0)[0];
+    return !!left && !!right && right.x0 - left.x1 < 0.8 * h;
+  };
   const out: WordBox[] = [];
   for (const w of [...page].sort((a, b) => b.confidence - a.confidence)) {
     const letters = w.text.replace(/[^\p{L}]/gu, "");
@@ -2395,19 +3360,19 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
       continue;
     }
     // A bubble's outline read as an "I" at the end of a line: a bar on the bubble's left or right
-    // edge, taller than the capitals ("AND I KOOL-AID", 19 px by 11 px lettering). (caps)
+    // edge, taller than the capitals ("AND I LEMONADE", 19 px by 11 px lettering). (caps)
     if (caps && core === "I" && inBubble(w)) {
       const cx = (w.x0 + w.x1) / 2;
       const cy = (w.y0 + w.y1) / 2;
       const h = w.y1 - w.y0;
-      if ((letterH && tallBar(w)) || (!midLine(w) && !lettered(w) && bubbleBoxes.some((r) => cy >= r.y0 && cy <= r.y1 && Math.min(Math.abs(cx - r.x0), Math.abs(cx - r.x1)) <= Math.max(3, h * 0.4)))) {
+      if ((letterH && tallBar(w)) || squeezed(w) || (!midLine(w) && !lettered(w) && bubbleBoxes.some((r) => cy >= r.y0 && cy <= r.y1 && Math.min(Math.abs(cx - r.x0), Math.abs(cx - r.x1)) <= Math.max(3, h * 0.4)))) {
         art.push(w);
         continue;
       }
     }
     // A bubble read cut short at the bubble's edge ("ALB" for "ALBERT!"): the page read
     // has the whole word, so it replaces the stub. At the left edge it is the word's end
-    // that is left ("nesis" for "telekinesis" in a bubble running off).
+    // that is left ("scope" for "telescope" in a bubble running off).
     const stub = have.find((h) => overlap(w, h) > 0.1);
     const hl = stub?.text.replace(/[^\p{L}]/gu, "") ?? "";
     const sh = stub ? stub.y1 - stub.y0 : 0;
@@ -2428,19 +3393,19 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
     out.push(w);
   }
   // A lone "I" or "A" out in the art is usually texture, but not on a line of words
-  // ("I WANT TO RIDE IT!" in a bubble detection missed). In lettering with small letters the
-  // word is "a": "gave me a gold eagle pin", "to bottle a generated blaze" both lost theirs
+  // ("I WANT TO SEE IT!" in a bubble detection missed). In lettering with small letters the
+  // word is "a": "found a shiny brass key", "to light a lantern inside" both lost theirs
   // on a black caption, which only the whole-page reads had.
   for (const w of page) {
     const core = w.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
     if (!/^[AIa]$/.test(core) || w.confidence < 85 || inBubble(w) || !plausibleBox(w) || taken(w, have) || taken(w, out)) continue;
     if (caps && core === "I" && letterH && w.y1 - w.y0 < 0.65 * letterH) continue;
-    // Nor one much taller than the capitals: a bubble's outline beside its line ("AND I KOOL-AID",
+    // Nor one much taller than the capitals: a bubble's outline beside its line ("AND I LEMONADE",
     // a bar 19 px tall by 11 px lettering).
     if (caps && core === "I" && letterH && tallBar(w)) continue;
     const h = w.y1 - w.y0;
     // Nor a bubble's own outline, read as a bar at the end of one of its lines ("IF THE I
-    // GAMBLE", "THE CAVE OF I SHADOWS"): a bar on a bubble's left or right edge.
+    // GAMBLE", "THE TRAIL OF I LANTERNS"): a bar on a bubble's left or right edge.
     const cx = (w.x0 + w.x1) / 2;
     const cy = (w.y0 + w.y1) / 2;
     if (core === "I" && bubbleBoxes.some((r) => cy >= r.y0 && cy <= r.y1 && Math.min(Math.abs(cx - r.x0), Math.abs(cx - r.x1)) <= Math.max(3, h * 0.4))) continue;
@@ -2483,76 +3448,274 @@ function joinLines(lines: LineBox[]): LineBox[] {
   return out;
 }
 
+const localAssets = new Map<string, Promise<string | null>>();
+
+/** Check once whether a local tessdata asset (model or worker runtime) is served alongside the app. */
+function findLocalAsset(subdir: string, file: string, minBytes: number): Promise<string | null> {
+  if (typeof fetch !== "function" || typeof window === "undefined") return Promise.resolve(null);
+  const key = `${subdir}/${file}`;
+  let p = localAssets.get(key);
+  if (!p) {
+    p = (async () => {
+      const dir = `${import.meta.env.BASE_URL}tessdata/${subdir}`;
+      try {
+        const r = await fetch(`${dir}/${file}`, { method: "HEAD" });
+        const ct = (r.headers.get("content-type") ?? "").toLowerCase();
+        const len = Number(r.headers.get("content-length") ?? "0");
+        if (r.ok && !ct.includes("text/html") && (len === 0 || len > minBytes)) return dir;
+      } catch {}
+      return null;
+    })();
+    localAssets.set(key, p);
+  }
+  return p;
+}
+
+/** Configured URL for the optional local macOS Apple Vision helper, or null if disabled. */
+export function configuredVisionUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  if ((globalThis as { __DISABLE_VISION?: boolean }).__DISABLE_VISION) return null;
+  const override = (globalThis as { __VISION_URL?: string }).__VISION_URL;
+  if (override) return override.replace(/\/$/, "");
+  let url = "http://127.0.0.1:8098";
+  try {
+    const saved = localStorage.getItem("ebooks-vision-url");
+    if (saved === "off") return null;
+    if (saved) url = saved.replace(/\/$/, "");
+  } catch {}
+  return url;
+}
+
+/** Probe for the optional local macOS Apple Vision OCR helper (tools/vision-ocr). */
+export async function checkVisionServer(): Promise<string | null> {
+  if (typeof fetch !== "function") return null;
+  const override = (globalThis as { __VISION_URL?: string }).__VISION_URL;
+  if (override) return override.replace(/\/$/, "");
+  const url = configuredVisionUrl();
+  if (!url) return null;
+  try {
+    const r = await fetch(`${url}/healthz`, { signal: AbortSignal.timeout(450) });
+    if (r.ok) {
+      const j = (await r.json()) as { ok?: boolean };
+      if (j?.ok) return url;
+    }
+  } catch {}
+  return null;
+}
+
+const findVisionServer = checkVisionServer;
+
+let visionFailures = 0;
+
+/** Run Apple Vision OCR on a single PNG bubble crop via the local macOS helper. */
+async function recognizeWithVision(url: string, blob: Blob, scale: number, dx: number, dy: number): Promise<LineBox[]> {
+  if (visionFailures >= 3) return [];
+  try {
+    const r = await fetch(`${url}/ocr`, {
+      method: "POST",
+      headers: { "Content-Type": blob.type || "image/png" },
+      body: blob,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) {
+      visionFailures++;
+      return [];
+    }
+    visionFailures = 0;
+    const data = (await r.json()) as { lines?: { words?: WordBox[] }[] };
+    const out: LineBox[] = [];
+    for (const l of data.lines ?? []) {
+      const words = (l.words ?? [])
+        .map((w) => ({
+          text: w.text.trim(),
+          confidence: w.confidence,
+          x0: w.x0 / scale + dx,
+          y0: w.y0 / scale + dy,
+          x1: w.x1 / scale + dx,
+          y1: w.y1 / scale + dy,
+        }))
+        .filter((w) => w.text !== "");
+      if (words.length) out.push({ words, ...unionBox(words) });
+    }
+    return out;
+  } catch {
+    visionFailures++;
+    return [];
+  }
+}
+
+let llmDisabled = false;
+
+/** Constrained A/B disambiguation via macOS on-device FoundationModels (vision-ocr POST /choose). */
+async function chooseWithLocalLlm(
+  url: string,
+  items: { sentence: string; a: string; b: string }[],
+): Promise<string[] | null> {
+  if (llmDisabled || !items.length) return null;
+  try {
+    const r = await fetch(`${url}/choose`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) {
+      if (r.status === 404) llmDisabled = true;
+      return null;
+    }
+    const data = (await r.json()) as { available?: boolean; choices?: string[] };
+    if (!data.available || !Array.isArray(data.choices)) {
+      llmDisabled = true;
+      return null;
+    }
+    return data.choices;
+  } catch {
+    return null;
+  }
+}
+
+export interface OcrSession {
+  readBatch(images: Blob[]): Promise<OcrPageResult[]>;
+  close(): Promise<void>;
+}
+
+/**
+ * Open a reusable pool of Tesseract.js workers so a long multi-batch re-read
+ * spawns and loads WASM models once instead of tearing down workers every few pages.
+ */
+export async function createOcrSession(opts: OcrOptions): Promise<OcrSession> {
+  const langs = opts.languages.length ? opts.languages.join("+") : "eng";
+  const n = Math.max(1, opts.workers);
+  const pool = new Pool();
+  const [runtimePath, stockLangPath, comicLangPath, visionUrl] = await Promise.all([
+    findLocalAsset("runtime", "worker.min.js", 10_000),
+    langs === "eng" ? findLocalAsset("stock", "eng.traineddata.gz", 100_000) : Promise.resolve(null),
+    opts.comic && langs === "eng" ? findLocalAsset("comic", "eng.traineddata.gz", 100_000) : Promise.resolve(null),
+    opts.comic && langs === "eng" ? findVisionServer() : Promise.resolve(null),
+  ]);
+  if (visionUrl) visionFailures = 0;
+  const runtimeOpts: PoolWorkerOpts = runtimePath
+    ? { workerPath: `${runtimePath}/worker.min.js`, corePath: runtimePath, workerBlobURL: false }
+    : {};
+  const stockOpts: PoolWorkerOpts | undefined = stockLangPath
+    ? { ...runtimeOpts, langPath: stockLangPath, cachePath: "tessdata-stock" }
+    : runtimePath
+      ? runtimeOpts
+      : undefined;
+  const comicPool = comicLangPath ? new Pool("comic-") : undefined;
+  const comicOpts: PoolWorkerOpts | undefined = comicLangPath
+    ? { ...runtimeOpts, langPath: comicLangPath, cachePath: "tessdata-comic" }
+    : undefined;
+  const abort = () => {
+    void pool.stop();
+    if (comicPool) void comicPool.stop();
+  };
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  try {
+    // With kept reads (checking tools), workers start only when a read is not kept.
+    if ((globalThis as { __ocrCache?: OcrCache }).__ocrCache) {
+      pool.startLater(n, langs, stockOpts);
+      if (comicPool) comicPool.startLater(Math.min(2, n), langs, comicOpts);
+    } else {
+      await Promise.all([
+        pool.start(n, langs, opts.onWorkerReady, stockOpts),
+        comicPool ? comicPool.start(Math.min(2, n), langs, undefined, comicOpts) : Promise.resolve(),
+      ]);
+    }
+  } catch (e) {
+    opts.signal?.removeEventListener("abort", abort);
+    await Promise.all([pool.stop(), comicPool ? comicPool.stop() : Promise.resolve()]);
+    throw e;
+  }
+
+  return {
+    async readBatch(images: Blob[]): Promise<OcrPageResult[]> {
+      const results: OcrPageResult[] = new Array(images.length);
+      const book: BookPage[] = [];
+      let done = 0;
+      // Prepared once; a page read again (after a failure, or for a table's columns) uses the same.
+      const prepared = new Map<number, PreparedPage | null>();
+      const prepare = async (index: number) => {
+        if (!opts.prepare || opts.comic) return null;
+        if (!prepared.has(index)) prepared.set(index, await opts.prepare(images[index], index));
+        return prepared.get(index) ?? null;
+      };
+      const readPage = async (index: number): Promise<Omit<OcrPageResult, "index">> => {
+        const img = images[index];
+        try {
+          if (opts.comic) return await readComicPage(pool, img, comicPool, visionUrl);
+          const { data: _, tail: __, ...rest } = (book[index] = await readBookPage(pool, img, opts.photo, undefined, undefined, await prepare(index)));
+          return rest;
+        } catch (e) {
+          // Cancelling stops the workers mid-page; that is not this page's fault.
+          if (opts.signal?.aborted) throw e;
+          // One bad file (an empty or cut-off screenshot) should not lose the whole book.
+          return { text: "", confidence: 0, bubbles: [], width: 0, height: 0, error: describePageError(e, img.size) };
+        }
+      };
+      // Each page decodes its full-size image as soon as it starts, so only start a
+      // few more than there are workers. Starting every page at once held a whole
+      // book of decoded screenshots in memory and the last pages failed to decode.
+      let next = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(images.length, n + 1) }, async () => {
+          while (next < images.length) {
+            if (opts.signal?.aborted) return;
+            const index = next++;
+            const r = { index, ...(await readPage(index)) };
+            results[index] = r;
+            opts.onPage?.(r, ++done, images.length);
+          }
+        }),
+      );
+      // A page that failed may only have failed for lack of memory: try each once more on its own.
+      for (const [index, r] of results.entries()) {
+        if (!r?.error || opts.signal?.aborted) continue;
+        const again = await readPage(index);
+        if (again.error) continue;
+        results[index] = { index, ...again };
+        opts.onPage?.(results[index], done, images.length);
+      }
+      // Pages are read in parallel, so a table that runs over a page break is
+      // only continued once both pages are in: the next page is re-read with the
+      // table's columns (its Tesseract result is reused, so this is quick).
+      for (let i = 1; i < book.length; i++) {
+        const tail = book[i - 1]?.tail;
+        if (!tail || !book[i] || opts.signal?.aborted) continue;
+        const again = await readBookPage(pool, images[i], opts.photo, tail, book[i].data, await prepare(i));
+        if (again.text === book[i].text) continue;
+        book[i] = again;
+        const { data: _, tail: __, ...rest } = again;
+        results[i] = { index: i, ...rest };
+        opts.onPage?.(results[i], done, images.length);
+      }
+      return results;
+    },
+    async close(): Promise<void> {
+      opts.signal?.removeEventListener("abort", abort);
+      await Promise.all([pool.stop(), comicPool ? comicPool.stop() : Promise.resolve()]);
+    },
+  };
+}
+
 /**
  * OCR a list of page images in the browser with a pool of Tesseract.js
  * workers (defaults to 4). Results come back in page order.
  */
 export async function ocrPages(images: Blob[], opts: OcrOptions): Promise<OcrPageResult[]> {
-  const langs = opts.languages.length ? opts.languages.join("+") : "eng";
   const n = Math.max(1, Math.min(opts.workers, opts.comic ? opts.workers : images.length || 1));
-  const pool = new Pool();
-  const abort = () => void pool.stop();
-  opts.signal?.addEventListener("abort", abort, { once: true });
+  const session = await createOcrSession({ ...opts, workers: n });
   try {
-    // With kept reads (checking tools), workers start only when a read is not kept.
-    if ((globalThis as { __ocrCache?: OcrCache }).__ocrCache) pool.startLater(n, langs);
-    else await pool.start(n, langs, opts.onWorkerReady);
-    const results: OcrPageResult[] = new Array(images.length);
-    const book: BookPage[] = [];
-    let done = 0;
-    const readPage = async (index: number): Promise<Omit<OcrPageResult, "index">> => {
-      const img = images[index];
-      try {
-        if (opts.comic) return await readComicPage(pool, img);
-        const { data: _, tail: __, ...rest } = (book[index] = await readBookPage(pool, img, opts.photo));
-        return rest;
-      } catch (e) {
-        // Cancelling stops the workers mid-page; that is not this page's fault.
-        if (opts.signal?.aborted) throw e;
-        // One bad file (an empty or cut-off screenshot) should not lose the whole book.
-        return { text: "", confidence: 0, bubbles: [], width: 0, height: 0, error: describePageError(e, img.size) };
+    const results = await session.readBatch(images);
+    if (opts.comic && results.length >= 3) {
+      const [isWord, common] = await Promise.all([loadDictionary(), loadCommonWords()]);
+      if (applyBookGlossary(results, isWord, common) > 0) {
+        for (const r of results) r.text = r.bubbles.map(bubbleText).join("\n\n");
       }
-    };
-    // Each page decodes its full-size image as soon as it starts, so only start a
-    // few more than there are workers. Starting every page at once held a whole
-    // book of decoded screenshots in memory and the last pages failed to decode.
-    let next = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(images.length, n + 1) }, async () => {
-        while (next < images.length) {
-          if (opts.signal?.aborted) return;
-          const index = next++;
-          const r = { index, ...(await readPage(index)) };
-          results[index] = r;
-          opts.onPage?.(r, ++done, images.length);
-        }
-      }),
-    );
-    // A page that failed may only have failed for lack of memory: try each once more on its own.
-    for (const [index, r] of results.entries()) {
-      if (!r?.error || opts.signal?.aborted) continue;
-      const again = await readPage(index);
-      if (again.error) continue;
-      results[index] = { index, ...again };
-      opts.onPage?.(results[index], done, images.length);
-    }
-    // Pages are read in parallel, so a table that runs over a page break is
-    // only continued once both pages are in: the next page is re-read with the
-    // table's columns (its Tesseract result is reused, so this is quick).
-    for (let i = 1; i < book.length; i++) {
-      const tail = book[i - 1]?.tail;
-      if (!tail || !book[i] || opts.signal?.aborted) continue;
-      const again = await readBookPage(pool, images[i], opts.photo, tail, book[i].data);
-      if (again.text === book[i].text) continue;
-      book[i] = again;
-      const { data: _, tail: __, ...rest } = again;
-      results[i] = { index: i, ...rest };
-      opts.onPage?.(results[i], done, images.length);
     }
     return results;
   } finally {
-    opts.signal?.removeEventListener("abort", abort);
-    await pool.stop();
+    await session.close();
   }
 }
 

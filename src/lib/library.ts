@@ -1,3 +1,4 @@
+import type { BookFigure } from "./bookfigures";
 import type { Bubble } from "./bubbles";
 import type { PageCoverage } from "./coverage";
 import { applyPending, clearPending, readPending, writePending } from "./pageedits";
@@ -5,6 +6,7 @@ import { isDemo } from "./readinglog";
 import { positionAfterRemoval, type PageRemoval } from "./removepage";
 import { mergeReread, type PageRead } from "./reread";
 import { loadCommonWords, loadDictionary } from "./dictionary";
+import { applyBookGlossary } from "./glossary";
 
 export interface BookPage {
   /** The page image. Books loaded from the book server have `src` instead until the image is needed. */
@@ -34,6 +36,8 @@ export interface Book {
   opened: number;
   text?: string;
   pages?: BookPage[];
+  /** Text books: the pictures for the text's "[Figure 3]" paragraphs (see bookfigures.ts). */
+  figures?: BookFigure[];
   /** Text books: scroll fraction. Page books: page index. */
   position: number;
   /** Comic-style page (all-caps lettering is spoken in normal case). */
@@ -56,6 +60,8 @@ export interface Book {
   hints?: boolean;
   /** When "Re-read pages" last finished for this book (ms), so grown-ups can see it's done. */
   rereadAt?: number;
+  /** Pages already checked in an unfinished "Re-read pages" run, so the next run can resume there. */
+  rereadProgress?: number;
 }
 
 /** Per-book reader options a grown-up sets; saved with the book so they follow it to every device. */
@@ -68,7 +74,7 @@ export interface NarratorJobStatus {
   reason?: string;
 }
 
-export type BookSummary = Pick<Book, "id" | "title" | "kind" | "created" | "opened" | "comic" | "snapped" | "rereadAt"> & {
+export type BookSummary = Pick<Book, "id" | "title" | "kind" | "created" | "opened" | "comic" | "snapped" | "rereadAt" | "rereadProgress"> & {
   size: number;
   where: "server" | "device";
   /** server books: URL of the first page image. */
@@ -143,6 +149,9 @@ export class StaleBookError extends Error {
  */
 const fingerprint = (m: Pick<Book, "version" | "pageRev" | "pages">) => `${m.version ?? 0}/${m.pageRev ?? 0}/${m.pages?.length ?? 0}`;
 
+/** Book server API version that stores text books' pictures (PUT/GET /api/books/<id>/figures/<n>). */
+const FIGURES_API = 4;
+
 const fetchMeta = (id: string) => api<Book>(`/api/books/${encodeURIComponent(id)}`);
 
 /** Throw StaleBookError if the book server copy moved on since b was loaded. Returns the book server copy (none for new books). */
@@ -178,7 +187,11 @@ function withRealPlace<T extends Book>(b: T): T {
 
 function storedMeta(b: Book) {
   const { where: _w, base: _b, ...meta } = withRealPlace(b);
-  return { ...meta, pages: b.pages?.map(({ image: _i, src: _s, ...p }) => p) };
+  return {
+    ...meta,
+    pages: b.pages?.map(({ image: _i, src: _s, ...p }) => p),
+    figures: b.figures?.map(({ image: _i, src: _s, ...f }) => f),
+  };
 }
 
 async function putMeta(b: Book): Promise<void> {
@@ -225,9 +238,27 @@ async function serverSave(b: Book, onProgress?: SaveProgress): Promise<void> {
       while (next < todo.length) await sendPage(todo[next++]);
     }),
   );
+  await sendFigures(b);
   b.version = (current?.version ?? b.version ?? 0) + 1;
   await putMeta(b);
   b.base = fingerprint(b);
+}
+
+/** Text books: upload the pictures not on the server yet, before the book that lists them. */
+async function sendFigures(b: Book): Promise<void> {
+  const todo = (b.figures ?? []).map((f, i) => ({ f, i })).filter(({ f }) => !f.src && f.image);
+  if (!todo.length) return;
+  const health = await api<{ api?: number }>("/api/health");
+  if ((health.api ?? 0) < FIGURES_API)
+    throw new Error("The book server is running old code that can't keep a book's pictures yet. Restart the book server, then press Read aloud again.");
+  for (const { f, i } of todo) {
+    const res = await api<{ src: string }>(`/api/books/${b.id}/figures/${i + 1}`, {
+      method: "PUT",
+      headers: { "Content-Type": f.image!.type || "image/png" },
+      body: f.image,
+    });
+    f.src = res.src;
+  }
 }
 
 /**
@@ -370,6 +401,7 @@ export async function getBook(id: string): Promise<Book | undefined> {
   }
   // Page images are cached for good; after a page is deleted the same URL can hold a different page.
   book.pages?.forEach((p, i) => (p.src = `/api/books/${book.id}/pages/${slotOf(p, i)}${book.pageRev ? `?v=${book.pageRev}` : ""}`));
+  book.figures?.forEach((f, i) => (f.src = figureSrc(book, i)));
   book.base = fingerprint(book);
   rememberPlace(book);
   // Word fixes made on this device that the book server never confirmed: show them, and send them again.
@@ -422,24 +454,107 @@ export interface RereadResult {
   failed: number;
 }
 
+export interface RereadOptions {
+  signal?: AbortSignal;
+  /** Start from this 0-based page index (to resume an interrupted re-read). Default 0. */
+  startAt?: number;
+  /** Save progress to the server/device every N pages so a long re-read keeps partial work. Default 20. */
+  checkpointEvery?: number;
+  /** Called after each checkpoint or final save so an open book view can refresh its page. */
+  onSaved?: () => void;
+}
+
 /**
  * Grown-ups: read every page of a page book again with today's OCR and merge
  * it in (see reread.ts: hand fixes are kept). `read` OCRs a batch of page
- * images; pages go in batches so progress shows. Saved once at the end, into
- * the book server copy as it is then (like a word fix), and refused if pages moved.
+ * images; pages go in batches so progress shows and checkpoints save every
+ * ~20 pages so long books never lose all progress if interrupted.
  */
 export async function rereadBook(
   b: Book,
   read: (images: Blob[]) => Promise<PageRead[]>,
   onProgress?: (done: number, total: number) => void,
-): Promise<RereadResult> {
+  opts: RereadOptions = {},
+): Promise<RereadResult & { completed: number; aborted?: boolean }> {
   const pages = b.pages ?? [];
-  const reads = new Map<number, PageRead>();
+  const startAt = Math.max(0, Math.min(pages.length, Math.floor(opts.startAt ?? 0)));
+  const pending = new Map<number, PageRead>();
   let failed = 0;
+  let changedPages = 0;
+  let changedWords = 0;
+  let completed = startAt;
+  const isWord = await loadDictionary();
+  const common = await loadCommonWords();
+  const apply = (target: BookPage[], batchReads: Map<number, PageRead>) => {
+    let anyChanged = false;
+    batchReads.forEach((r, i) => {
+      const m = mergeReread(target[i].bubbles, r.bubbles, isWord, common.size ? common : undefined, r.art);
+      if (!m.changed && JSON.stringify(m.bubbles) === JSON.stringify(target[i].bubbles)) return;
+      target[i].bubbles = m.bubbles;
+      if (r.coverage) target[i].coverage = r.coverage;
+      changedPages++;
+      changedWords += m.changed;
+      anyChanged = true;
+    });
+    return anyChanged;
+  };
+  const flush = async (final: boolean): Promise<void> => {
+    if (!final && !pending.size && completed <= startAt) return;
+    if (b.where === "server") {
+      const current = await fetchMeta(b.id);
+      if ((current.pageRev ?? 0) !== (b.pageRev ?? 0) || current.pages?.length !== pages.length) throw new StaleBookError();
+      apply(current.pages!, pending);
+      if (final) {
+        if (b.comic && current.pages!.length >= 3) {
+          changedWords += applyBookGlossary(current.pages!, isWord, common);
+        }
+        current.rereadAt = Date.now();
+        delete current.rereadProgress;
+      } else {
+        current.rereadProgress = completed;
+      }
+      current.version = (current.version ?? 0) + 1;
+      await putMeta(current);
+      if (final) {
+        b.rereadAt = current.rereadAt;
+        delete b.rereadProgress;
+      } else {
+        b.rereadProgress = completed;
+      }
+      current.pages!.forEach((p, i) => Object.assign(pages[i], { bubbles: p.bubbles, coverage: p.coverage }));
+      b.version = current.version;
+      b.base = fingerprint(current);
+    } else {
+      apply(pages, pending);
+      if (final) {
+        if (b.comic && pages.length >= 3) {
+          changedWords += applyBookGlossary(pages, isWord, common);
+        }
+        b.rereadAt = Date.now();
+        delete b.rereadProgress;
+      } else {
+        b.rereadProgress = completed;
+      }
+      await devicePut(b);
+    }
+    pending.clear();
+    opts.onSaved?.();
+  };
   const batch = 4;
-  for (let s = 0; s < pages.length; s += batch) {
+  const checkpointEvery = opts.checkpointEvery ?? 20;
+  let sinceSave = 0;
+  let aborted = false;
+  for (let s = startAt; s < pages.length; s += batch) {
+    if (opts.signal?.aborted) {
+      aborted = true;
+      break;
+    }
     // A page whose image still won't load is left as it was, not the end of the whole read.
     const blobs = await Promise.all(pages.slice(s, s + batch).map((p, k) => pageBlob(p).then((blob) => ({ i: s + k, blob }), () => null)));
+    if (opts.signal?.aborted) {
+      aborted = true;
+      break;
+    }
     const ok = blobs.filter((x) => x !== null);
     failed += blobs.length - ok.length;
     const idx = ok.map((x) => x.i);
@@ -448,42 +563,61 @@ export async function rereadBook(
       const r = got[k];
       // A different size means a different image than the words were placed on: leave the page.
       if (!r || r.error || r.width !== pages[i].width || r.height !== pages[i].height) failed++;
-      else reads.set(i, r);
+      else pending.set(i, r);
     });
-    onProgress?.(Math.min(pages.length, s + batch), pages.length);
+    completed = Math.min(pages.length, s + batch);
+    onProgress?.(completed, pages.length);
+    sinceSave += batch;
+    if (completed < pages.length && sinceSave >= checkpointEvery) {
+      await flush(false);
+      sinceSave = 0;
+    }
   }
-  // Merge into the copy being saved (for the book server, as it is now: word fixes made elsewhere meanwhile count).
-  let changedPages = 0;
-  let changedWords = 0;
+  await flush(!aborted);
+  return { pages: pages.length, completed, changedPages, changedWords, failed, ...(aborted ? { aborted: true } : {}) };
+}
+
+/** Grown-ups: re-read just one page of a saved page book and merge it in (keeping hand fixes). */
+export async function rereadBookPage(
+  b: Book,
+  pageIndex: number,
+  read: (images: Blob[]) => Promise<PageRead[]>,
+): Promise<{ changed: boolean; changedWords: number; failed: boolean }> {
+  const pages = b.pages ?? [];
+  const targetPage = pages[pageIndex];
+  if (!targetPage) return { changed: false, changedWords: 0, failed: true };
+  const blob = await pageBlob(targetPage);
+  const [r] = await read([blob]);
+  if (!r || r.error || r.width !== targetPage.width || r.height !== targetPage.height) {
+    return { changed: false, changedWords: 0, failed: true };
+  }
   const isWord = await loadDictionary();
   const common = await loadCommonWords();
-  const apply = (target: BookPage[]) =>
-    reads.forEach((r, i) => {
-      const m = mergeReread(target[i].bubbles, r.bubbles, isWord, common.size ? common : undefined, r.art);
-      if (!m.changed && JSON.stringify(m.bubbles) === JSON.stringify(target[i].bubbles)) return;
-      target[i].bubbles = m.bubbles;
-      if (r.coverage) target[i].coverage = r.coverage;
-      changedPages++;
-      changedWords += m.changed;
-    });
+  const applyOne = (list: BookPage[]) => {
+    const m = mergeReread(list[pageIndex].bubbles, r.bubbles, isWord, common.size ? common : undefined, r.art);
+    const changed = m.changed > 0 || JSON.stringify(m.bubbles) !== JSON.stringify(list[pageIndex].bubbles);
+    if (changed) {
+      list[pageIndex].bubbles = m.bubbles;
+      if (r.coverage) list[pageIndex].coverage = r.coverage;
+    }
+    return { changed, changedWords: m.changed };
+  };
   if (b.where === "server") {
     const current = await fetchMeta(b.id);
     if ((current.pageRev ?? 0) !== (b.pageRev ?? 0) || current.pages?.length !== pages.length) throw new StaleBookError();
-    apply(current.pages!);
-    // Saved even when no word changed, so the book shows when it was last re-read.
-    current.rereadAt = Date.now();
-    current.version = (current.version ?? 0) + 1;
-    await putMeta(current);
-    b.rereadAt = current.rereadAt;
-    current.pages!.forEach((p, i) => Object.assign(pages[i], { bubbles: p.bubbles, coverage: p.coverage }));
-    b.version = current.version;
-    b.base = fingerprint(current);
-  } else {
-    apply(pages);
-    b.rereadAt = Date.now();
-    await devicePut(b);
+    const res = applyOne(current.pages!);
+    if (res.changed) {
+      current.version = (current.version ?? 0) + 1;
+      await putMeta(current);
+      Object.assign(pages[pageIndex], { bubbles: current.pages![pageIndex].bubbles, coverage: current.pages![pageIndex].coverage });
+      b.version = current.version;
+      b.base = fingerprint(current);
+    }
+    return { ...res, failed: false };
   }
-  return { pages: pages.length, changedPages, changedWords, failed };
+  const res = applyOne(pages);
+  if (res.changed) await devicePut(b);
+  return { ...res, failed: false };
 }
 
 /** Copy the image of one server page file into another file number. */
@@ -567,11 +701,15 @@ export async function listBooks(): Promise<BookSummary[]> {
     comic: b.comic,
     snapped: b.snapped,
     rereadAt: b.rereadAt,
+    rereadProgress: b.rereadProgress,
     size: b.kind === "text" ? (b.text?.length ?? 0) : (b.pages?.length ?? 0),
     where: "device",
   }));
   return [...fromDevice, ...srv.map((s) => ({ ...s, where: "server" as const }))].sort((a, b) => b.opened - a.opened);
 }
+
+/** URL of a server text book's picture. The version keeps a device from showing a cached older picture. */
+const figureSrc = (b: Book, i: number) => `/api/books/${b.id}/figures/${i + 1}?v=${b.version ?? 0}`;
 
 /** Image for a page, fetching it from the book server if needed. */
 export async function pageBlob(p: BookPage): Promise<Blob> {
@@ -579,6 +717,15 @@ export async function pageBlob(p: BookPage): Promise<Blob> {
   if (!p.src) throw new Error("Page has no image.");
   const r = await retryNetwork(() => fetch(p.src!));
   if (!r.ok) throw new Error(`Could not load page image (${r.status}).`);
+  return r.blob();
+}
+
+/** Image for a text book's picture, fetching it from the book server if needed. */
+export async function figureBlob(f: BookFigure): Promise<Blob> {
+  if (f.image) return f.image;
+  if (!f.src) throw new Error("Picture has no image.");
+  const r = await retryNetwork(() => fetch(f.src!));
+  if (!r.ok) throw new Error(`Could not load picture (${r.status}).`);
   return r.blob();
 }
 
@@ -608,10 +755,11 @@ export async function moveToServer(id: string): Promise<void> {
 
 // ---------- export / import (move a book to another device) ----------
 
-interface ExportedBook extends Omit<Book, "pages" | "where"> {
+interface ExportedBook extends Omit<Book, "pages" | "figures" | "where"> {
   format: "ebooks-book";
   version: 1;
   pages?: (Omit<BookPage, "image" | "src"> & { image: string })[];
+  figures?: (Omit<BookFigure, "image" | "src"> & { image: string })[];
 }
 
 function blobToDataUrl(b: Blob): Promise<string> {
@@ -624,7 +772,7 @@ function blobToDataUrl(b: Blob): Promise<string> {
 }
 
 export async function exportBook(b: Book): Promise<Blob> {
-  const { where: _w, pages, ...rest } = b;
+  const { where: _w, base: _b, pages, figures, ...rest } = b;
   const out: ExportedBook = {
     ...rest,
     format: "ebooks-book",
@@ -634,6 +782,9 @@ export async function exportBook(b: Book): Promise<Blob> {
           pages.map(async ({ image: _i, src: _s, file: _f, ...p }, i) => ({ ...p, image: await blobToDataUrl(await pageBlob(pages[i])) })),
         )
       : undefined,
+    figures: figures
+      ? await Promise.all(figures.map(async ({ image: _i, src: _s, ...f }, i) => ({ ...f, image: await blobToDataUrl(await figureBlob(figures[i])) })))
+      : undefined,
   };
   return new Blob([JSON.stringify(out)], { type: "application/json" });
 }
@@ -641,13 +792,17 @@ export async function exportBook(b: Book): Promise<Blob> {
 export async function importBook(file: Blob): Promise<Book> {
   const data = JSON.parse(await file.text()) as ExportedBook;
   if (data.format !== "ebooks-book") throw new Error("Not a book file exported from this reader.");
-  const { format: _f, version: _v, pages, ...rest } = data;
+  // base: an older export carried the server state it was loaded from, which a new book must not check against.
+  const { format: _f, version: _v, pages, figures, base: _b, ...rest } = data;
   const book: Book = {
     ...rest,
     id: newId(),
     opened: Date.now(),
     pages: pages
       ? await Promise.all(pages.map(async (p) => ({ ...p, image: await (await fetch(p.image)).blob() })))
+      : undefined,
+    figures: figures
+      ? await Promise.all(figures.map(async (f) => ({ ...f, image: await (await fetch(f.image)).blob() })))
       : undefined,
   };
   await saveBook(book);

@@ -107,8 +107,8 @@ describe("words next to a reported word", () => {
   const inBubble = (w: WordBox) => w.y0 < 200;
 
   it(`keeps a small "a" on a line of words that only the whole-page read found`, () => {
-    // "gave me a gold eagle pin" on a black caption no bubble read covered.
-    const have = [word("gave", 100, 300, 95), word("me", 140, 300, 95), word("gold", 190, 300, 95)];
+    // "found a shiny brass key" on a black caption no bubble read covered.
+    const have = [word("found", 100, 300, 95), word("me", 140, 300, 95), word("shiny", 190, 300, 95)];
     const got = rescueWords(have, [word("a", 166, 300, 94, 8, 12), word("a", 600, 500, 94, 8, 12)], inBubble, isWord);
     expect(got.map((w) => [w.text, w.x0])).toEqual([["a", 166]]);
   });

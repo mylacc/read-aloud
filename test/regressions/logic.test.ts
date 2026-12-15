@@ -99,17 +99,17 @@ describe("fixed bug reports (app logic)", () => {
     expect(merged).toEqual(["THE", "BARGAIN", "TO", "ASHES,", "THEN"]);
   });
 
-  it(`"CHILDREN": re-reading takes "JAIL!" over a saved "JAILS" whose S was the "!"`, () => {
-    // A page as saved: "IT WAS YOU WHO INFILTRATED MY JAILS". Today's read has "JAIL!", and the
+  it(`re-reading takes "TRAIL!" over a saved "TRAILS" whose S was the "!"`, () => {
+    // A page as saved: "WE FOUND THE HIDDEN TRAILS". Today's read has "TRAIL!", and the
     // saved word, with a letter more, stayed.
     const w = (text: string, confidence: number, x0: number, x1: number): WordBox => ({ text, confidence, x0, x1, y0: 500, y1: 512 });
     const bubble = (...words: WordBox[]): Bubble => ({ ...unionBox(words), words });
-    const isWord = makeIsWord(new Set("my jail jails".split(" ")));
-    const saved = [bubble(w("MY", 95, 100, 120), w("JAILS", 80, 126, 170))];
-    const fresh = [bubble(w("MY", 95, 100, 120), w("JAIL!", 60, 126, 168))];
-    expect(mergeReread(saved, fresh, isWord).bubbles.flatMap((b) => b.words.map((x) => x.text))).toEqual(["MY", "JAIL!"]);
+    const isWord = makeIsWord(new Set("my trail trails".split(" ")));
+    const saved = [bubble(w("MY", 95, 100, 120), w("TRAILS", 80, 126, 170))];
+    const fresh = [bubble(w("MY", 95, 100, 120), w("TRAIL!", 60, 126, 168))];
+    expect(mergeReread(saved, fresh, isWord).bubbles.flatMap((b) => b.words.map((x) => x.text))).toEqual(["MY", "TRAIL!"]);
     // A real plural the new read has whole stays as read.
-    expect(mergeReread([bubble(w("MY", 95, 100, 120), w("JAILS", 80, 126, 170))], [bubble(w("MY", 95, 100, 120), w("JAILS", 90, 126, 170))], isWord).bubbles.flatMap((b) => b.words.map((x) => x.text))).toEqual(["MY", "JAILS"]);
+    expect(mergeReread([bubble(w("MY", 95, 100, 120), w("TRAILS", 80, 126, 170))], [bubble(w("MY", 95, 100, 120), w("TRAILS", 90, 126, 170))], isWord).bubbles.flatMap((b) => b.words.map((x) => x.text))).toEqual(["MY", "TRAILS"]);
   });
 
   it(`"yarm": re-reading drops a saved small-letter non-word from a page lettered in capitals`, () => {
@@ -273,17 +273,17 @@ describe("fixed bug reports (app logic)", () => {
       return { ...unionBox(words), words };
     };
     const common = new Set(["is", "right", "mom", "we", "a", "new", "the", "no", "oh", "to", "me", "back", "my", "take", "of", "and"]);
-    const isWord = makeIsWord(new Set([...common, "milo", "can't", "stay", "i'm", "i", "ad", "pi", "create", "path", "anew", "in", "gav", "ferry", "was", "course", "father.", "father", "hendrik", "thought", "abandoned", "with", "hero's", "final", "breath"]));
+    const isWord = makeIsWord(new Set([...common, "milo", "can't", "stay", "i'm", "i", "ad", "pi", "create", "path", "anew", "in", "gav", "ferry", "was", "course", "father.", "father", "hendrik", "thought", "abandoned", "with", "walking", "bright", "lantern", "tonight"]));
     const text = (bs: Bubble[]) => bs.map((x) => x.words.map((w) => w.text).join(" "));
 
     it(`"I'M" and "MOM": "RIGHT, I'M MOM." loses the "I'M" split off the M of "MOM."`, () => {
       const saved = [bubble("MILO@96[684,29,720,40]", "IS@90[726,29,737,40]", "RIGHT,@93[744,29,788,41]", "I'M@93[789,29,807,40]", "MOM.@94[807,29,836,40]", "WE@96[668,42,685,54]", "CAN'T@89[692,42,736,54]", "STAY.@93[742,42,778,54]")];
       const fresh = [bubble("MILO@96[684,29,720,40]", "IS@90[726,29,737,40]", "RIGHT,@93[744,29,788,41]", "MOM.@94[795,29,836,40]", "WE@96[668,42,685,54]", "CAN'T@89[692,42,736,54]", "STAY.@93[742,42,778,54]")];
       expect(text(mergeReread(saved, fresh, isWord, common).bubbles)).toEqual(["MILO IS RIGHT, MOM. WE CAN'T STAY."]);
-      // A lone "A" glued to the word before it is a word (heroLine: "WITH A HERO'S").
-      const heroLine = [bubble("PESSSTROY@80[40,786,160,801]", "WITH@89[129,802,160,817]", "A@95[160,803,166,816]", "HERO'S@71[171,802,213,818]", "FINAL@90[60,818,100,830]", "BREATH@90[105,818,160,830]")];
-      const heroLineFresh = [bubble("PESSSTROY@80[40,786,160,801]", "WITH@89[129,802,166,817]", "HERO'S@71[171,802,213,818]", "FINAL@90[60,818,100,830]", "BREATH@90[105,818,160,830]")];
-      expect(text(mergeReread(heroLine, heroLineFresh, isWord, common).bubbles)).toEqual(["PESSSTROY WITH A HERO'S FINAL BREATH"]);
+      // A lone "A" glued to the word before it is a word ("WITH A BRIGHT").
+      const brightLine = [bubble("WALKING@80[40,786,160,801]", "WITH@89[129,802,160,817]", "A@95[160,803,166,816]", "BRIGHT@71[171,802,213,818]", "LANTERN@90[60,818,100,830]", "TONIGHT@90[105,818,160,830]")];
+      const brightLineFresh = [bubble("WALKING@80[40,786,160,801]", "WITH@89[129,802,166,817]", "BRIGHT@71[171,802,213,818]", "LANTERN@90[60,818,100,830]", "TONIGHT@90[105,818,160,830]")];
+      expect(text(mergeReread(brightLine, brightLineFresh, isWord, common).bubbles)).toEqual(["WALKING WITH A BRIGHT LANTERN TONIGHT"]);
       // Nor is a word glued to a saved box over several lines a piece of it (tallName).
       const tallName = [bubble("HENDRIK@96[350,51,362,82]", "FATHER.@95[298,70,350,80]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
       const tallNameFresh = [bubble("HENDRIK@96[300,51,362,82]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
@@ -309,10 +309,10 @@ describe("fixed bug reports (app logic)", () => {
       expect(text(mergeReread([...fresh, bubble("NUZZL@48[56,142,129,154]")], fresh, isWord, common).bubbles)).toEqual(["WE CAN'T", "NUZZL"]);
     });
 
-    it(`"GAV": the new "L.A.--GAVIN'S" and "A NEW" win over a saved "A.--GAV" and "ANEW"`, () => {
-      const saved = [bubble("IN@93[578,459,591,470]", "A.--GAV@68[598,459,711,470]", "FERRY.@95[621,473,667,484]"), bubble("CREATE@96[49,744,104,755]", "ANEW@95[125,743,167,755]", "PATH@96[170,743,215,755]")];
-      const fresh = [bubble("IN@93[578,459,591,470]", "L.A.--GAVIN'S@75[598,459,710,471]", "FERRY.@95[621,473,667,484]"), bubble("CREATE@96[49,744,104,755]", "A@96[110,744,120,755]", "NEW@96[125,743,167,755]", "PATH@96[170,743,215,755]")];
-      expect(text(mergeReread(saved, fresh, isWord, common).bubbles)).toEqual(["IN L.A.--GAVIN'S FERRY.", "CREATE A NEW PATH"]);
+    it(`"GAV": the new "N.Y.--GAVIN'S" and "A NEW" win over a saved "Y.--GAV" and "ANEW"`, () => {
+      const saved = [bubble("IN@93[578,459,591,470]", "Y.--GAV@68[598,459,711,470]", "FERRY.@95[621,473,667,484]"), bubble("CREATE@96[49,744,104,755]", "ANEW@95[125,743,167,755]", "PATH@96[170,743,215,755]")];
+      const fresh = [bubble("IN@93[578,459,591,470]", "N.Y.--GAVIN'S@75[598,459,710,471]", "FERRY.@95[621,473,667,484]"), bubble("CREATE@96[49,744,104,755]", "A@96[110,744,120,755]", "NEW@96[125,743,167,755]", "PATH@96[170,743,215,755]")];
+      expect(text(mergeReread(saved, fresh, isWord, common).bubbles)).toEqual(["IN N.Y.--GAVIN'S FERRY.", "CREATE A NEW PATH"]);
     });
 
   });

@@ -19,6 +19,9 @@ API (JSON unless noted):
   POST   /api/books/<id>/progress       {"position": n, "opened": ms}
   PUT    /api/books/<id>/pages/<n>      raw image body (image/jpeg, image/png, image/webp)
   GET    /api/books/<id>/pages/<n>      the image
+  PUT    /api/books/<id>/figures/<n>    text books: a picture (chart, photo) for the text's "[Figure 3]" paragraph,
+                                         the n-th of meta "figures" (1-based); same image types as pages (api 4)
+  GET    /api/books/<id>/figures/<n>    the picture
   DELETE /api/books/<id>                moves the book to trash/
   GET    /api/books/<id>/narrator/<f>   a narrator pack file
   PUT    /api/books/<id>/narrator/<f>   raw body: audio/mp4 for .m4a, application/json for .json
@@ -95,8 +98,8 @@ MAX_INBOX_PART = 64 * 1024 * 1024
 INBOX_RE = re.compile(r"^(plan\.json|job\.json|status\.json|f\d{3}\.part\d{4})$")
 # Pack files written by tools/narrator: audio and context files carry a build stamp, so they never change.
 NARRATOR_RE = re.compile(r"^(index\.json|overrides\.json|context-[a-z0-9-]{1,40}\.json|[wac][a-z0-9-]{1,40}\.m4a)$")
-SUMMARY_FIELDS = ("id", "title", "kind", "created", "opened", "comic", "snapped", "removedPages", "rereadAt")
-API_VERSION = 3
+SUMMARY_FIELDS = ("id", "title", "kind", "created", "opened", "comic", "snapped", "removedPages", "rereadAt", "rereadProgress")
+API_VERSION = 4
 PIN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 GZIP_MIN = 8 * 1024
 MAX_EVENTS_BODY = 4 * 1024 * 1024
@@ -152,9 +155,9 @@ class Store:
     def write_meta(self, book_id: str, meta: dict) -> None:
         write_atomic(self.dir(book_id) / "meta.json", json.dumps(meta, ensure_ascii=False).encode("utf-8"))
 
-    def page_file(self, book_id: str, n: int) -> Path | None:
+    def page_file(self, book_id: str, n: int, kind: str = "page") -> Path | None:
         for ext in IMAGE_TYPES.values():
-            p = self.dir(book_id) / f"page-{n:04d}{ext}"
+            p = self.dir(book_id) / f"{kind}-{n:04d}{ext}"
             if p.exists():
                 return p
         return None
@@ -836,6 +839,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.put_meta(parts[2])
             if len(parts) == 5 and parts[:2] == ["api", "books"] and parts[3] == "pages":
                 return self.put_page(parts[2], int(parts[4]))
+            if len(parts) == 5 and parts[:2] == ["api", "books"] and parts[3] == "figures":
+                return self.put_page(parts[2], int(parts[4]), "figure")
             if len(parts) == 5 and parts[:2] == ["api", "books"] and parts[3] == "narrator":
                 return self.put_narrator(parts[2], parts[4])
             if len(parts) == 5 and parts[:2] == ["api", "books"] and parts[3] == "narrator-inbox":
@@ -935,6 +940,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(HTTPStatus.NOT_FOUND, "no such book")
             for i, page in enumerate(meta.get("pages") or []):
                 page["src"] = f"/api/books/{parts[1]}/pages/{i + 1}"
+            for i, fig in enumerate(meta.get("figures") or []):
+                fig["src"] = f"/api/books/{parts[1]}/figures/{i + 1}"
             return self.send_json(meta)
         if len(parts) == 3 and parts[0] == "books" and parts[2] == "words":
             return self.send_json(self.page_words(parts[1]))
@@ -942,6 +949,12 @@ class Handler(BaseHTTPRequestHandler):
             f = self.store.page_file(parts[1], int(parts[3]))
             if not f:
                 return self.error(HTTPStatus.NOT_FOUND, "no such page")
+            return self.send_file(f, "public, max-age=31536000, immutable")
+        if len(parts) == 4 and parts[0] == "books" and parts[2] == "figures":
+            f = self.store.page_file(parts[1], int(parts[3]), "figure")
+            if not f:
+                return self.error(HTTPStatus.NOT_FOUND, "no such picture")
+            # The app asks with ?v=<book version>, so a re-saved book's pictures are fetched again.
             return self.send_file(f, "public, max-age=31536000, immutable")
         if parts == ["narrator-jobs"]:
             jobs = []
@@ -999,21 +1012,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(HTTPStatus.BAD_REQUEST, "book needs kind text or pages")
         meta["id"] = book_id
         pages = meta.get("pages") or []
-        for page in pages:
+        figures = meta.get("figures") or []
+        if not isinstance(figures, list) or not all(isinstance(f, dict) for f in figures):
+            return self.error(HTTPStatus.BAD_REQUEST, "figures must be a list of objects")
+        for item in pages + figures:
             # Images travel separately; never store blobs or URLs in metadata.
-            page.pop("image", None)
-            page.pop("src", None)
+            item.pop("image", None)
+            item.pop("src", None)
         self.store.write_meta(book_id, meta)
-        # Drop page images beyond the new page count.
-        for f in self.store.dir(book_id).glob("page-*"):
-            m = re.match(r"page-(\d+)\.", f.name)
-            if m and int(m.group(1)) > len(pages):
-                f.unlink()
+        # Drop page images and pictures beyond the new counts.
+        for kind, count in (("page", len(pages)), ("figure", len(figures))):
+            for f in self.store.dir(book_id).glob(f"{kind}-*"):
+                m = re.match(rf"{kind}-(\d+)\.", f.name)
+                if m and int(m.group(1)) > count:
+                    f.unlink()
         return self.send_json({"ok": True, "id": book_id})
 
-    def put_page(self, book_id, n):
+    def put_page(self, book_id, n, kind="page"):
         if n < 1 or n > 100000:
-            raise ValueError("bad page number")
+            raise ValueError(f"bad {kind} number")
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
         ext = IMAGE_TYPES.get(ctype)
         if not ext:
@@ -1021,12 +1038,12 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_body(MAX_IMAGE)
         if body is None:
             return
-        old = self.store.page_file(book_id, n)
-        new = self.store.dir(book_id) / f"page-{n:04d}{ext}"
+        old = self.store.page_file(book_id, n, kind)
+        new = self.store.dir(book_id) / f"{kind}-{n:04d}{ext}"
         write_atomic(new, body)
         if old and old != new:
             old.unlink(missing_ok=True)
-        return self.send_json({"ok": True, "src": f"/api/books/{book_id}/pages/{n}"})
+        return self.send_json({"ok": True, "src": f"/api/books/{book_id}/{kind}s/{n}"})
 
     def put_narrator(self, book_id, name):
         path = self.store.narrator_file(book_id, name)

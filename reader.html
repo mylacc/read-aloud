@@ -13,6 +13,10 @@
       <span><b>Demo mode</b> · taps on this device aren't counted in the reading report</span>
       <button id="demo-off" type="button" class="btn">Turn off</button>
     </div>
+    <div id="reread-banner" class="reread-banner" role="status" hidden>
+      <span id="reread-status"></span>
+      <button id="reread-cancel" type="button" class="btn">Stop</button>
+    </div>
 
     <!-- Library -->
     <section id="library-view">
@@ -125,6 +129,7 @@
           </fieldset>
         </div>
         <button id="edit-words" type="button" class="btn edit-words" hidden>✏️ Fix words (press and hold)</button>
+        <button id="reread-page" type="button" class="btn edit-words" hidden>↻ Re-read this page (press and hold)</button>
         <button id="delete-page" type="button" class="btn danger edit-words">🗑️ Delete this page (press and hold)</button>
         <p class="help">Tap a word to hear it. Press and hold to hear the whole sentence (or speech bubble).</p>
       </div>

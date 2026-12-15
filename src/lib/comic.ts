@@ -26,6 +26,8 @@ export interface BubbleRegion {
   blackFill?: boolean;
   /** Found by its dark lettering on a grey see-through fill: read only if lettered in capitals. */
   greyFill?: boolean;
+  /** Pale coloured lettering on a white bubble (needs contrast stretch before OCR). */
+  paleInk?: boolean;
   /**
    * Set when touching bubbles were split apart: 1 where the pixel belongs to
    * this bubble (same layout as exterior). The exterior then leaves the
@@ -47,13 +49,18 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
   const n = W * H;
   const light = new Uint8Array(n);
   const dark = new Uint8Array(n);
+  const pale = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const r = data[i * 4];
     const g = data[i * 4 + 1];
     const b = data[i * 4 + 2];
     const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    if (lum > 200 && Math.max(r, g, b) - Math.min(r, g, b) < 120) light[i] = 1;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    if (lum > 200 && chroma < 120) light[i] = 1;
     if (lum < 110) dark[i] = 1;
+    // Pale coloured lettering on white paper (e.g. turquoise/lavender dialogue): darker
+    // than white paper and tinted, unlike soft neutral-grey art shading.
+    if (lum >= 110 && lum < 205 && chroma >= 16) pale[i] = 1;
   }
   // Region growing: a pixel joins when it is light and close in colour to the seed.
   const near = (p: number, sr: number, sg: number, sb: number) =>
@@ -101,12 +108,13 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
   // the other light regions inside it (see edgeBubble).
   for (const { id, x0, y0, x1, y1, area, sr, sg, sb } of infos) {
     const tinted = Math.max(sr, sg, sb) - Math.min(sr, sg, sb) > 25 || Math.min(sr, sg, sb) < 215;
+    const pureWhite = !tinted && Math.min(sr, sg, sb) >= 232;
     const inRegion = (lx: number, ly: number) => label[(y0 + ly) * W + x0 + lx] === id;
-    const accepted = acceptRegion(x0, y0, x1, y1, area, inRegion);
+    const accepted = acceptRegion(x0, y0, x1, y1, area, inRegion, undefined, 0.6, false, pureWhite);
     if (accepted) {
       // Bubbles that touch form one region; split them at the narrow neck.
-      for (const part of splitAtNecks(accepted, x1 - x0 + 1, y1 - y0 + 1)) {
-        regions.push({ x0: x0 + part.x0, y0: y0 + part.y0, x1: x0 + part.x1, y1: y0 + part.y1, exterior: part.exterior, own: part.own, tinted });
+      for (const part of splitAtNecks(accepted.ext, x1 - x0 + 1, y1 - y0 + 1)) {
+        regions.push({ x0: x0 + part.x0, y0: y0 + part.y0, x1: x0 + part.x1, y1: y0 + part.y1, exterior: part.exterior, own: part.own, tinted, ...(accepted.paleInk ? { paleInk: true } : {}) });
       }
     } else if (area >= n * 0.0005) {
       // Bubbles that break out of their panel merge with the white gutters and page margin.
@@ -147,6 +155,7 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
           (lx, ly) => inner[ly * pw + lx] === 1,
           0.6,
           allowWide,
+          pureWhite && !background,
         );
         if (!ok) return null;
         // Carving rounds the shape off and can clip lettering near the edge, so for OCR
@@ -167,7 +176,7 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
         // small page): the core shrinks away from it, and the hole is
         // what's left. Only what the box edge reaches without crossing the shape is outside.
         const grown = dilate(padded, gw, gh, g);
-        return { x0: gx0, y0: gy0, x1: gx1, y1: gy1, exterior: outsideOf(grown, gw, gh), tinted };
+        return { x0: gx0, y0: gy0, x1: gx1, y1: gy1, exterior: outsideOf(grown, gw, gh), tinted, ...(ok.paleInk ? { paleInk: true } : {}) };
       };
       for (const fillHoles of edgeBubble ? [true, false] : [!background]) {
         if (carved) break;
@@ -200,7 +209,7 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
           }
           const pieces = split.length > 1 && across >= 8 ? split : [r];
           if (pieces.length > 1)
-            for (const q of pieces) regions.push({ x0: r.x0 + q.x0, y0: r.y0 + q.y0, x1: r.x0 + q.x1, y1: r.y0 + q.y1, exterior: q.exterior, own: q.own, tinted });
+            for (const q of pieces) regions.push({ x0: r.x0 + q.x0, y0: r.y0 + q.y0, x1: r.x0 + q.x1, y1: r.y0 + q.y1, exterior: q.exterior, own: q.own, tinted, ...(r.paleInk ? { paleInk: true } : {}) });
           else regions.push(r);
           carved++;
         }
@@ -211,10 +220,10 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
         // are as thick as the bubbles, so there is no neck to split at. Keep it whole
         // when it is still mostly white with lettering inside; the read is regrouped into
         // bubbles by its line gaps afterwards.
-        const stack = acceptRegion(x0, y0, x1, y1, area, inRegion, undefined, 0.45);
+        const stack = acceptRegion(x0, y0, x1, y1, area, inRegion, undefined, 0.45, false, pureWhite);
         if (stack) {
-          for (const part of splitAtNecks(stack, x1 - x0 + 1, y1 - y0 + 1)) {
-            regions.push({ x0: x0 + part.x0, y0: y0 + part.y0, x1: x0 + part.x1, y1: y0 + part.y1, exterior: part.exterior, own: part.own, tinted });
+          for (const part of splitAtNecks(stack.ext, x1 - x0 + 1, y1 - y0 + 1)) {
+            regions.push({ x0: x0 + part.x0, y0: y0 + part.y0, x1: x0 + part.x1, y1: y0 + part.y1, exterior: part.exterior, own: part.own, tinted, ...(stack.paleInk ? { paleInk: true } : {}) });
           }
         }
       }
@@ -237,7 +246,7 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
         // those, and only when the lettering was being cut off: the smaller blocks' letters
         // are near the limit and the new block's typical letter is past it. Otherwise the
         // looser look can merge marks that aren't lettering, or a bubble of small lettering
-        // with a big-lettered neighbour ("I'M GONNA TOUCH IT!" next to "I WANT TO RIDE IT!").
+        // with a big-lettered neighbour ("I'M GOING TO CHECK!" next to "I WANT TO SEE IT!").
         // Bold lettering cut off the other way: its tall letters (b, d, l, capitals) are past
         // the limit but its typical letter isn't, so the bubble falls apart into the blocks
         // either side of a column of tall letters ("volc|anoes" down
@@ -380,15 +389,21 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
   for (const r of regions) blankCutLettering(r, W, H, dark);
   // A white bubble never sits inside a coloured one; lettering found there is the
   // white bubble's own outline, and reading it twice would repeat its text.
-  const white = regions.slice();
+  // Pale-ink white candidates do not block real light-lettering bubbles (e.g. a bright
+  // glow patch inside a smoky coloured balloon); if a light-lettering bubble covers a
+  // pale-ink candidate, the light-lettering bubble wins.
+  const white = regions.filter((r) => !r.paleInk);
   const boxArea = (r: BubbleRegion) => (r.x1 - r.x0) * (r.y1 - r.y0);
   const darkBoxes = darkCaptionBoxes(img);
   // Dark lettering on a grey see-through balloon is found the same way as light lettering.
-  for (const c of [...darkBoxes, ...lightLetteringBubbles(img, false, [...regions, ...darkBoxes]), ...lightLetteringBubbles(img, true)]) {
+  for (const c of [...darkBoxes, ...lightLetteringBubbles(img, false, [...white, ...darkBoxes]), ...lightLetteringBubbles(img, true)]) {
     if (white.some((w) => overlap(w, c) > Math.min(boxArea(w), boxArea(c)) * 0.2)) continue;
     // A black balloon is found both as a dark box and by its white lettering; its traced
     // shape (the dark box) is the better crop, and reading it twice would repeat its text.
     if (!darkBoxes.includes(c) && darkBoxes.some((d) => regions.includes(d) && overlap(d, c) > Math.min(boxArea(d), boxArea(c)) * 0.5)) continue;
+    for (let i = regions.length - 1; i >= 0; i--) {
+      if (regions[i].paleInk && overlap(regions[i], c) > Math.min(boxArea(regions[i]), boxArea(c)) * 0.2) regions.splice(i, 1);
+    }
     regions.push(c);
   }
   return regions;
@@ -407,7 +422,8 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
     inkCounts: (lx: number, ly: number) => boolean = () => true,
     minFill = 0.6,
     allowWide = false,
-  ): Uint8Array | null {
+    allowPale = false,
+  ): { ext: Uint8Array; paleInk: boolean } | null {
     const bw = x1 - x0 + 1;
     const bh = y1 - y0 + 1;
     const boxArea = bw * bh;
@@ -457,8 +473,27 @@ export function detectBubbles(img: Pixels): BubbleRegion[] {
     if (area / interior < 0.55) return null;
     // Lettering inside, but not a mostly-dark region.
     const inkRatio = darkInside / interior;
-    if (inkRatio < 0.01 || inkRatio > 0.35) return null;
-    return ext;
+    if (inkRatio >= 0.01 && inkRatio <= 0.35) return { ext, paleInk: false };
+    // Pale coloured lettering on a white bubble (e.g. turquoise/lavender dialogue): count
+    // tinted ink well inside the outline so coloured borders/smoke never pass as text.
+    if (allowPale && inkRatio < 0.01 && bw >= 24 && bh >= 16) {
+      const nearEdge = dilate(ext, bw, bh, 3);
+      let paleInside = 0;
+      let coreArea = 0;
+      for (let ly = 0; ly < bh; ly++) {
+        for (let lx = 0; lx < bw; lx++) {
+          const li = ly * bw + lx;
+          if (nearEdge[li] || !inkCounts(lx, ly)) continue;
+          coreArea++;
+          if (pale[(y0 + ly) * W + x0 + lx]) paleInside++;
+        }
+      }
+      if (coreArea > 0) {
+        const paleRatio = paleInside / coreArea;
+        if (paleRatio >= 0.03 && paleRatio <= 0.45) return { ext, paleInk: true };
+      }
+    }
+    return null;
   }
 }
 
@@ -559,7 +594,7 @@ const BLACK_LETTERING = 40;
 const BLACK_FILL = 50;
 
 /**
- * A grey see-through balloon with dark lettering ("ZYLAR, I GIVE YOU MY BLESSING."):
+ * A grey see-through balloon with dark lettering ("ZYLAR, GOOD LUCK ON YOUR JOURNEY."):
  * a mid grey with little colour, too dark to be found as a white bubble.
  */
 function greyFill([r, g, b]: readonly number[]): boolean {
@@ -597,7 +632,7 @@ export function lightLetteringBubbles(img: Pixels, dark = false, others: BubbleR
     if (!under.length || others.some((o) => overlap(o, r) > 0 && !under.some((u) => overlap(o, u)))) continue;
     if (under.length > 1) {
       // Pieces of one coloured balloon, each on the fill the whole has, are joined (a navy balloon
-      // over a ghost's glow found in three, "YOU WILL HAVE REVENGE"). Not on black:
+      // over a lantern's glow found in three, "WE WILL FIND IT"). Not on black:
       // a title's lines on dark art are alike too ("A TITLE ON DARK ART").
       if (r.blackFill) continue;
       const f = fillOf.get(r);
@@ -1142,6 +1177,33 @@ export function lightTextToDark(data: Uint8ClampedArray, inside: Uint8Array): vo
 }
 
 /**
+ * Stretch pale coloured lettering on a white bubble (e.g. turquoise/lavender text)
+ * to crisp black on white, in place, for OCR. `data` is greyscale RGBA.
+ */
+export function stretchPaleInk(data: Uint8ClampedArray, inside: Uint8Array): void {
+  const hist = new Uint32Array(256);
+  let count = 0;
+  for (let i = 0; i < inside.length; i++) {
+    if (!inside[i]) continue;
+    hist[data[i * 4]]++;
+    count++;
+  }
+  if (!count) return;
+  const level = (q: number) => {
+    let seen = 0;
+    for (let v = 0; v < 256; v++) if ((seen += hist[v]) >= count * q) return v;
+    return 255;
+  };
+  const paper = Math.max(200, level(0.8));
+  const ink = Math.min(paper - 20, level(0.03));
+  const span = paper - ink;
+  for (let i = 0; i < data.length; i += 4) {
+    const t = Math.min(1, Math.max(0, (data[i] - ink) / span));
+    data[i] = data[i + 1] = data[i + 2] = Math.round(255 * t);
+  }
+}
+
+/**
  * Split a region made of several touching bubbles. A distance transform of
  * the filled bubble shape has one peak per bubble and a low "neck" where two
  * bubbles meet; thresholding below the peaks but above the neck separates
@@ -1544,8 +1606,8 @@ type CarvedPart = { x0: number; y0: number; x1: number; y1: number; area: number
 /**
  * Join carved parts that are one bubble cut apart by its own lettering. Lettering big for its
  * bubble, running close to the outline, leaves no core thick enough to span it, and the bubble
- * carves into pieces, each read alone with its words clipped ("NOW PUT THAT HEAVY BOX AWAY..."
- * in five pieces, "~MMMF~ YES, MA'AM." in two). Between two such pieces
+ * carves into pieces, each read alone with its words clipped ("PUT THAT HEAVY CRATE AWAY..."
+ * in five pieces, "~huff~ ALMOST THERE." in two). Between two such pieces
  * lie letters; between two bubbles lies outline, a stroke as tall as the bubbles themselves.
  */
 export function joinCutParts(parts: CarvedPart[], dark: Uint8Array, W: number): CarvedPart[] {

@@ -173,7 +173,7 @@ function eventLine(e: ReadingEvent, start: number): string {
   return `${secs}s ${e.type}${where}${word}${voice}`;
 }
 
-/** "🐞 Tapped Gerald, heard the next word": the issue title. */
+/** "🐞 Tapped dragon, heard the next word": the issue title. */
 export function issueTitle(r: BugReport): string {
   const first = r.note.split("\n")[0].trim();
   return `🐞 ${first ? (first.length > 80 ? `${first.slice(0, 79)}…` : first) : `Bug report from ${r.device}`}`;
@@ -193,7 +193,7 @@ export function recentTaps(events: readonly ReadingEvent[], book: string, loc: n
     .slice(-n);
 }
 
-/** "Wrong word said when clicked: “Gerald” (page 4; taps before: “the”, “pig”)". */
+/** "Wrong word said when clicked: “dragon” (page 4; taps before: “the”, “cave”)". */
 export function wrongWordNote(taps: readonly ReadingEvent[], place?: string): string {
   const quote = (e: ReadingEvent) => `“${(e.word ?? "?").slice(0, 40)}”`;
   const last = taps.at(-1);
@@ -331,7 +331,7 @@ export function initBugReport(context: () => Record<string, unknown> = () => ({}
   dlg.innerHTML = `
     <h2>Report a bug</h2>
     <p>Say what you did and what went wrong. The book, page, your last taps, any errors and a picture of the page go with it.</p>
-    <textarea id="bug-note" placeholder="I tapped “Gerald” and it said the word next to it…"></textarea>
+    <textarea id="bug-note" placeholder="I tapped “dragon” and it said the word next to it…"></textarea>
     <img class="bug-shot" alt="The page as it will be sent" hidden />
     <div class="bug-status" role="status"></div>
     <div class="bug-actions">

@@ -15,6 +15,7 @@ import {
   removePage,
   renameBook,
   rereadBook,
+  rereadBookPage,
   saveBook,
   saveBookOptions,
   saveProgress,
@@ -26,6 +27,8 @@ import {
 import { bookEpub, bookFileName, bookTxt } from "./lib/bookexport";
 import { describeCoverage, needsCheck } from "./lib/coverage";
 import { segmentParagraph } from "./lib/segment";
+import { figureLabel, isCaption } from "./lib/bookfigures";
+import { figureElement, initFigureZoom, releaseFigureUrls } from "./figureview";
 import { initPageEditor, type NarratorFixes, type PageEditor } from "./pageedit";
 import { initPageZoom, type PageZoom } from "./pagezoom";
 import { isDemo, normalizeWord, ReadingSession, recentEvents, setDemo, startAutoFlush } from "./lib/readinglog";
@@ -726,10 +729,15 @@ async function showLibrary(): Promise<void> {
       info.append(document.createElement("br"), line);
     }
     if (b.kind === "pages") {
-      // Grown-ups: when "Re-read pages" last finished, so a long re-read shows it's done.
+      // Grown-ups: when "Re-read pages" last finished (or where an unfinished run paused).
       const line = document.createElement("span");
       line.className = "book-meta grownup-only-block";
-      line.textContent = b.rereadAt ? `Last re-read ${rereadWhen(b.rereadAt)}` : "Not re-read yet";
+      const pausedAt = resumeCursorFor(b);
+      line.textContent = pausedAt
+        ? `Re-read paused at ${pausedAt}/${b.size} pages`
+        : b.rereadAt
+          ? `Last re-read ${rereadWhen(b.rereadAt)}`
+          : "Not re-read yet";
       info.append(line);
     }
     open.append(cover, info);
@@ -787,9 +795,18 @@ async function showLibrary(): Promise<void> {
       tools.append(narrBtn);
     }
     if (b.kind === "pages") {
-      const reread: HTMLButtonElement = toolButton("↻ Re-read pages", () => void rereadPages(b, reread));
+      const pausedAt = resumeCursorFor(b);
+      const reread: HTMLButtonElement = toolButton(
+        pausedAt ? `↻ Resume re-read (${pausedAt}/${b.size})` : "↻ Re-read pages",
+        () => void rereadPages(b, reread),
+      );
       reread.classList.add("grownup-only");
       reread.title = "Read every page again with the newest reader; words fixed by hand stay";
+      if (activeReread?.bookId === b.id) {
+        reread.disabled = true;
+        reread.textContent = activeReread.done ? `Re-reading ${activeReread.done}/${activeReread.total}…` : "Starting the reader…";
+        activeReread.btn = reread;
+      }
       tools.append(reread);
     }
     if (serverUp && b.where === "device") {
@@ -810,36 +827,191 @@ async function showLibrary(): Promise<void> {
   }
 }
 
+const REREAD_CURSOR_KEY = "ebooks-reread-progress";
+
+function readLocalRereadProgress(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(REREAD_CURSOR_KEY) || "{}") as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+function setLocalRereadProgress(bookId: string, done: number | null): void {
+  try {
+    const map = readLocalRereadProgress();
+    if (done && done > 0) map[bookId] = done;
+    else delete map[bookId];
+    localStorage.setItem(REREAD_CURSOR_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function resumeCursorFor(b: Pick<BookSummary, "id" | "size" | "rereadProgress">): number {
+  const n = b.rereadProgress ?? readLocalRereadProgress()[b.id] ?? 0;
+  return n > 0 && n < b.size ? n : 0;
+}
+
+let activeReread: {
+  bookId: string;
+  title: string;
+  done: number;
+  total: number;
+  vision: boolean;
+  abort: AbortController;
+  btn?: HTMLButtonElement;
+} | null = null;
+
+let rereadNotice: { kind: "done" | "paused" | "error"; text: string } | null = null;
+
+function updateRereadBanner(note?: string): void {
+  const banner = $("reread-banner");
+  const status = $("reread-status");
+  const cancel = $<HTMLButtonElement>("reread-cancel");
+  banner.classList.remove("done", "paused", "error");
+  if (activeReread) {
+    banner.hidden = false;
+    cancel.textContent = "Stop";
+    cancel.disabled = activeReread.abort.signal.aborted;
+    const vTag = activeReread.vision ? " · Apple Vision" : "";
+    status.textContent =
+      note ??
+      (activeReread.done
+        ? `↻ Re-reading "${activeReread.title}": ${activeReread.done}/${activeReread.total} pages${vTag} (keep this tab open — saves every 20 pages)`
+        : `↻ Starting re-read of "${activeReread.title}"${vTag}… (keep this tab open)`);
+    return;
+  }
+  if (rereadNotice) {
+    banner.hidden = false;
+    banner.classList.add(rereadNotice.kind);
+    cancel.textContent = "Dismiss";
+    cancel.disabled = false;
+    status.textContent = rereadNotice.text;
+    return;
+  }
+  banner.hidden = true;
+}
+
 /**
  * Grown-ups: read a page book again with today's OCR, so reader fixes made since
  * it was saved reach it too. Words fixed by hand stay (see lib/reread.ts).
  */
 async function rereadPages(b: BookSummary, btn: HTMLButtonElement): Promise<void> {
+  if (activeReread) return alert(`Already re-reading "${activeReread.title}" (${activeReread.done}/${activeReread.total}). Wait for it to finish or press Stop in the bar above.`);
   if (jobBusy(b.narratorJob)) return alert("Narrator audio is being made for this book. Re-read the pages after it has finished.");
-  if (!confirm(`Read every page of "${b.title}" again with the newest reader?\n\nWords you fixed by hand stay as they are. Keep this page open until it's done; it takes about as long as adding the book did.`)) return;
   const full = await getBook(b.id);
   if (!full?.pages?.length) return;
+  const { checkVisionServer, configuredVisionUrl, createOcrSession } = await import("./lib/ocr");
+  const visionUrl = full.comic ? await checkVisionServer() : null;
+  const hasVision = Boolean(visionUrl);
+  const targetUrl = full.comic ? configuredVisionUrl() : null;
+  const visionLine = full.comic
+    ? visionUrl
+      ? `\n\n✓ Apple Vision helper is connected (${visionUrl}).`
+      : targetUrl
+        ? `\n\n⚠ Apple Vision helper (${targetUrl}) is NOT running!\nComic OCR is much more accurate with Apple Vision. Start it on your Mac (\`npm run vision:serve\`), then click Cancel and try again — or click OK to continue with browser-only OCR.`
+        : ""
+    : "";
+  const savedCursor = full.rereadProgress ?? readLocalRereadProgress()[b.id] ?? 0;
+  const resumeAt = savedCursor > 0 && savedCursor < full.pages.length ? savedCursor : 0;
+  const promptMsg = resumeAt
+    ? `Resume re-reading "${b.title}" from page ${resumeAt + 1} of ${full.pages.length}?\n\nPages 1–${resumeAt} are already saved. Keep this tab open until it finishes (you can read other books here while it runs).${visionLine}`
+    : `Read every page of "${b.title}" again with the newest reader?\n\nWords you fixed by hand stay as they are. Keep this tab open until it's done (you can read other books here while it runs, and progress saves every 20 pages).${visionLine}`;
+  if (!confirm(promptMsg)) return;
+  const abort = new AbortController();
+  rereadNotice = null;
+  activeReread = { bookId: b.id, title: b.title, done: resumeAt, total: full.pages.length, vision: hasVision, abort, btn };
   btn.disabled = true;
   btn.textContent = "Starting the reader…";
+  updateRereadBanner();
+  const syncOpenBook = () => {
+    setLocalRereadProgress(full.id, full.rereadProgress ?? null);
+    if (currentBook?.id !== full.id || !currentBook.pages || !full.pages || currentBook.pages.length !== full.pages.length) return;
+    full.pages.forEach((p, i) => Object.assign(currentBook!.pages![i], { bubbles: p.bubbles, coverage: p.coverage }));
+    currentBook.version = full.version;
+    currentBook.base = full.base;
+    currentBook.rereadAt = full.rereadAt;
+    currentBook.rereadProgress = full.rereadProgress;
+    if (!$("book-view").hidden) showPage(currentBook.position || 0);
+  };
+  let session: { readBatch: (images: Blob[]) => Promise<import("./lib/ocr").OcrPageResult[]>; close: () => Promise<void> } | null = null;
   try {
-    const { ocrPages } = await import("./lib/ocr");
+    session = await createOcrSession({ languages: ["eng"], workers: 4, comic: Boolean(full.comic), photo: Boolean(full.snapped) });
     const result = await rereadBook(
       full,
-      (images) => ocrPages(images, { languages: ["eng"], workers: 4, comic: Boolean(full.comic), photo: Boolean(full.snapped) }),
-      (done, total) => (btn.textContent = `Re-reading ${done}/${total}…`),
+      (images) => session!.readBatch(images),
+      (done, total) => {
+        if (!activeReread) return;
+        activeReread.done = done;
+        activeReread.total = total;
+        if (activeReread.btn) activeReread.btn.textContent = `Re-reading ${done}/${total}…`;
+        updateRereadBanner(abort.signal.aborted ? `Stopping re-read of "${b.title}" and saving completed pages…` : undefined);
+      },
+      { signal: abort.signal, startAt: resumeAt, onSaved: syncOpenBook },
     );
-    const lines = [
-      result.changedPages
-        ? `${result.changedWords} word${result.changedWords === 1 ? "" : "s"} added or corrected on ${result.changedPages} of ${result.pages} pages.`
-        : "Nothing new: the newest reader finds the same words.",
-    ];
-    if (result.failed) lines.push(`${result.failed} page${result.failed === 1 ? "" : "s"} could not be read again and were left as they were.`);
-    if (result.changedPages && b.narrator) lines.push("If this book's narrator audio was matched to its words, use Narrator audio… → Redo so taps line up with the new words.");
-    alert(lines.join("\n\n"));
+    if (result.aborted) {
+      setLocalRereadProgress(full.id, result.completed < result.pages ? result.completed : null);
+      rereadNotice = {
+        kind: "paused",
+        text: `⏸ Paused re-read of "${b.title}" at ${result.completed}/${result.pages} pages (saved — click Resume on My books to continue).`,
+      };
+    } else {
+      setLocalRereadProgress(full.id, null);
+      const parts = [
+        result.changedPages
+          ? `✓ Finished re-reading "${b.title}": ${result.changedWords} word${result.changedWords === 1 ? "" : "s"} updated on ${result.changedPages} of ${result.pages} pages.`
+          : `✓ Finished re-reading "${b.title}": all ${result.pages} pages checked (no changes needed).`,
+      ];
+      if (result.failed) parts.push(`${result.failed} page${result.failed === 1 ? "" : "s"} could not be read.`);
+      if (result.changedPages && b.narrator) parts.push("Use Narrator audio… → Redo to realign narration.");
+      rereadNotice = { kind: "done", text: parts.join(" ") };
+    }
   } catch (e) {
-    alert(`The pages were not re-read. ${(e as Error).message}`);
+    rereadNotice = { kind: "error", text: `Re-read of "${b.title}" stopped: ${(e as Error).message}` };
+  } finally {
+    await session?.close().catch(() => {});
+    activeReread = null;
+    updateRereadBanner();
   }
-  void showLibrary();
+  if (!$("library-view").hidden) void showLibrary();
+}
+
+/** Grown-ups: re-read only the currently shown page with the newest OCR (keeping hand fixes). */
+async function rereadCurrentPage(): Promise<void> {
+  const book = currentBook;
+  if (book?.kind !== "pages" || !book.pages?.length) return;
+  if (activeReread?.bookId === book.id) return alert(`"${book.title}" is already being re-read right now.`);
+  const i = book.position || 0;
+  const { checkVisionServer, configuredVisionUrl, ocrPages } = await import("./lib/ocr");
+  const targetUrl = book.comic ? configuredVisionUrl() : null;
+  if (book.comic && targetUrl && !(await checkVisionServer())) {
+    const ok = confirm(
+      `⚠ Apple Vision helper (${targetUrl}) is NOT running.\n\n` +
+        `Start it on your Mac (\`npm run vision:serve\`), then click Cancel and try again — or click OK to re-read page ${i + 1} with browser-only OCR.`,
+    );
+    if (!ok) return;
+  }
+  pageEditor?.exit();
+  $("busy").hidden = false;
+  $("busy-text").textContent = `Re-reading page ${i + 1}…`;
+  try {
+    const res = await rereadBookPage(book, i, (images) =>
+      ocrPages(images, { languages: ["eng"], workers: 4, comic: Boolean(book.comic), photo: Boolean(book.snapped) }),
+    );
+    if (res.failed) {
+      alert(`Page ${i + 1} could not be read again and was left as it was.`);
+    } else {
+      if (currentBook === book) showPage(i);
+      alert(
+        res.changed
+          ? `Page ${i + 1} updated (${res.changedWords} word${res.changedWords === 1 ? "" : "s"} added or corrected).`
+          : `Page ${i + 1}: nothing new — the newest reader found the same words.`,
+      );
+    }
+  } catch (e) {
+    alert(`Page ${i + 1} could not be re-read. ${(e as Error).message}`);
+  } finally {
+    $("busy").hidden = true;
+  }
 }
 
 function toolButton(label: string, fn: () => void): HTMLButtonElement {
@@ -888,6 +1060,8 @@ async function openBook(id: string): Promise<void> {
   $("text-reader").hidden = book.kind !== "text";
   $("page-reader").hidden = book.kind !== "pages";
   $("edit-words").hidden = book.kind !== "pages";
+  $("reread-page").hidden = book.kind !== "pages";
+  $("reread-page").textContent = grownupLabel("↻ Re-read this page (press and hold)");
   $("delete-page").textContent =
     grownupLabel(book.kind === "pages" ? "🗑️ Delete this page (press and hold)" : "🗑️ Delete paragraphs (press and hold)");
   applyArrowsOnly();
@@ -902,6 +1076,8 @@ function renderText(book: Book): void {
   const root = $("text-reader");
   hints?.reset();
   root.innerHTML = "";
+  releaseFigureUrls();
+  const figures = new Map((book.figures ?? []).map((f) => [f.label, f]));
   const paragraphs = (book.text ?? "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   // For the reading log, paragraphs are grouped into parts of about a screenful;
   // a heading always starts a new part and names the chapter.
@@ -912,21 +1088,36 @@ function renderText(book: Book): void {
   const closePart = () => {
     if (part) part.dataset.words = String(partWords);
   };
+  const newPart = () => {
+    closePart();
+    part = document.createElement("div");
+    part.className = "part";
+    part.dataset.part = String(parts++);
+    part.dataset.chapter = chapter;
+    partWords = 0;
+    root.append(part);
+    return part;
+  };
+  let afterFigure = false;
   for (const [pi, para] of paragraphs.entries()) {
-    // A short line with no closing punctuation reads as a heading.
-    const isHeading = para.length < 60 && !/[.!?,;:"'”’]$/.test(para) && !para.includes("\n");
-    if (isHeading) chapter = para;
-    if (!part || isHeading || partWords >= TEXT_PART_WORDS) {
-      closePart();
-      part = document.createElement("div");
-      part.className = "part";
-      part.dataset.part = String(parts++);
-      part.dataset.chapter = chapter;
-      partWords = 0;
-      root.append(part);
+    // A "[Figure 3]" paragraph is where a chart or picture goes: show the picture, never the marker.
+    const label = figureLabel(para);
+    if (label) {
+      const fig = figureElement(figures.get(label), label, pi);
+      (part ?? newPart()).append(fig);
+      afterFigure = !fig.hidden;
+      continue;
     }
+    // The book's caption under a picture ("Figure 2. Rainfall by month") goes with it, not as a heading.
+    const caption = afterFigure && isCaption(para);
+    afterFigure = false;
+    // A short line with no closing punctuation reads as a heading.
+    const isHeading = !caption && para.length < 60 && !/[.!?,;:"'”’]$/.test(para) && !para.includes("\n");
+    if (isHeading) chapter = para;
+    const into = !part || isHeading || partWords >= TEXT_PART_WORDS ? newPart() : part;
     const block = document.createElement(isHeading ? "h2" : "p");
     block.dataset.para = String(pi);
+    if (caption) block.className = "fig-caption";
     for (const sentence of segmentParagraph(para.replace(/\n/g, " "))) {
       const s = document.createElement("span");
       s.className = "s";
@@ -943,7 +1134,7 @@ function renderText(book: Book): void {
       }
       block.append(s);
     }
-    part.append(block);
+    into.append(block);
   }
   closePart();
   bookNames = findNames([...root.querySelectorAll(".s")].map((s) => [...s.querySelectorAll(".w")].map((w) => w.textContent ?? "")));
@@ -1278,6 +1469,21 @@ function initEditMode(): void {
   });
   // Press and hold, so a child poking around the Aa menu doesn't land in edit mode.
   holdToUse($<HTMLButtonElement>("edit-words"), () => pageEditor?.enter());
+  holdToUse($<HTMLButtonElement>("reread-page"), () => void rereadCurrentPage());
+  $("reread-cancel").addEventListener("click", () => {
+    if (activeReread) {
+      activeReread.abort.abort();
+      updateRereadBanner(`Stopping re-read of "${activeReread.title}" after the current batch…`);
+      return;
+    }
+    rereadNotice = null;
+    updateRereadBanner();
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (!activeReread) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
 }
 
 /** A grown-ups button in the Aa menu: works only after a press and hold, or a tap and the grown-ups' PIN once one is set; then closes the menu. */
@@ -1398,6 +1604,7 @@ function initDeleting(): void {
     if (currentBook?.kind === "pages") void deleteCurrentPage();
     else startTrimming();
   });
+  initFigureZoom($("text-reader"), () => trimming);
   $("text-reader").addEventListener("click", (e) => {
     if (!trimming) return;
     const block = (e.target as HTMLElement).closest<HTMLElement>("[data-para]");

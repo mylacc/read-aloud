@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barAsI, commonerWord, correctWord, parenAsW, digitsAsLetters, ellAsI, illAsIll, slantAsSlash, soAsFifty, makeIsWord, makeSplitWord, rareDReadAsP, restoreApostrophe, romanThree, paredTo, showsAReadAsR, showsDReadAsP, swapCE, swapRA, swapHN, swapOA, swapRNM } from "../src/lib/dictionary";
+import { barAsI, commonerWord, correctWord, parenAsW, digitsAsLetters, ellAsI, illAsIll, jAsU, phrasePForD, slantAsSlash, soAsFifty, makeIsWord, makeSplitWord, rareDReadAsP, restoreApostrophe, romanThree, paredTo, showsAReadAsR, showsDReadAsP, swapCE, swapRA, swapHN, swapOA, swapRNM } from "../src/lib/dictionary";
 
 const isWord = makeIsWord(new Set("because up versus uh stylized marcus the heroes giants well lip kingdom wronged".split(" ")));
 
@@ -84,15 +84,15 @@ describe("dictionary", () => {
   });
 
   it("swaps a c read as e inside the dictionary word a longer word ends in", () => {
-    const words = makeIsWord(new Set("kinetic catching fire crone chap case noggin sophist".split(" ")));
-    expect(swapCE("Thermokineties", words)).toBe("Thermokinetics"); // thermo + kinetic + s
-    expect(swapCE("Thermokinetie,", words)).toBe("Thermokinetic,");
-    expect(swapCE("telekinetie", words)).toBe("telekinetic");
+    const words = makeIsWord(new Set("dynamic catching fire crone chap case noggin sophist".split(" ")));
+    expect(swapCE("Hydrodynamies", words)).toBe("Hydrodynamics"); // hydro + dynamic + s
+    expect(swapCE("Hydrodynamie,", words)).toBe("Hydrodynamic,");
+    expect(swapCE("aerodynamie", words)).toBe("aerodynamic");
     expect(swapCE("flycatehing!", words)).toBe("flycatching!"); // fly + catching
     expect(swapCE("chaperone", words)).toBeNull(); // "chap" + "crone" would swap the word's first letter: no
     expect(swapCE("Nogginease", words)).toBeNull(); // likewise "noggin" + "case"
     expect(swapCE("Maya", words)).toBeNull(); // a name: no 5-letter word to end in
-    expect(swapCE("kineties", words)).toBeNull(); // no front part: the whole word must be one then
+    expect(swapCE("dynamies", words)).toBeNull(); // no front part: the whole word must be one then
   });
 
   it("swaps an o read for round-hand a when exactly one swap makes a word", () => {
@@ -232,6 +232,27 @@ describe("dictionary", () => {
     expect(split("AAAA")).toBeNull();
     expect(split("PARTA")).toBeNull(); // ends in a lone letter
     expect(split("XYZ")).toBeNull();
+  });
+
+  it("splits run-together function word + uncommon dictionary word without splitting real compounds or names", () => {
+    const split = makeSplitWord(
+      new Set("the it to of in on my".split(" ")),
+      makeIsWord(new Set("professor smash starlight harris griff".split(" "))),
+    );
+    expect(split("THEPROFESSOR")).toEqual(["THE", "PROFESSOR"]);
+    expect(split("SMASHIT")).toEqual(["SMASH", "IT"]);
+    expect(split("STARLIGHT")).toBeNull(); // real dictionary word stays whole
+    expect(split("HARRISON")).toBeNull(); // surname ending in -ON must not split
+    expect(split("GRIFFIN")).toBeNull(); // name ending in -IN must not split
+  });
+
+  it("repairs J-for-U in all-caps non-words and P-for-D in set phrases", () => {
+    const words = makeIsWord(new Set(["but", "hrumph", "just"]));
+    expect(jAsU("BJT", words)).toBe("BUT");
+    expect(jAsU("HRJMPH.", words)).toBe("HRUMPH.");
+    expect(jAsU("JUST", words)).toBeNull();
+    expect(phrasePForD("PUCK!", "LUCKY")).toBe("DUCK!");
+    expect(phrasePForD("PUCK", "HOCKEY")).toBeNull();
   });
 });
 

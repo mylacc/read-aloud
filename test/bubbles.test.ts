@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bubbleText, groupBubbles, joinSplitWords, keepWord, type LineBox } from "../src/lib/bubbles";
+import { bubbleText, groupBubbles, joinSplitWords, keepWord, trimWordOverlaps, type LineBox } from "../src/lib/bubbles";
 
 const line = (text: string, x0: number, y0: number): LineBox => {
   const words = text.split(" ").map((t, i) => ({ text: t, confidence: 90, x0: x0 + i * 60, x1: x0 + i * 60 + 50, y0, y1: y0 + 20 }));
@@ -19,11 +19,11 @@ describe("groupBubbles", () => {
 
   it("reads a line with one tall word box in its place, not a line early", () => {
     // The second line ends in a stray bar off the bubble's outline, whose box starts above the first line.
-    const first = line("ELEANOR IS ONE", 100, 30);
+    const first = line("NORA IS ONE", 100, 30);
     const second = line("OF THE FIVE", 100, 54);
     second.words.push({ text: "I", confidence: 90, x0: 290, x1: 296, y0: 10, y1: 74 });
     Object.assign(second, { y0: 10, x1: 296 });
-    expect(bubbleText(groupBubbles([first, second])[0])).toBe("ELEANOR IS ONE OF THE FIVE I");
+    expect(bubbleText(groupBubbles([first, second])[0])).toBe("NORA IS ONE OF THE FIVE I");
   });
 
   it("re-joins words hyphenated across bubble lines", () => {
@@ -54,15 +54,15 @@ describe("splitLinesAtGaps", () => {
     expect(splitLinesAtGaps([l]).map((s) => s.words.map((w) => w.text).join(" "))).toEqual(["QUIET DOWN,", "NOW,"]);
   });
   it("keeps a line whole when lettering on the next line runs under the gap", () => {
-    // "GIRL IS ~yawn~ ALREADY / DEAD.", the whispered word unread.
+    // "TRAIN IS ~yawn~ ALREADY / GONE.", the whispered word unread.
     const w = (text: string, x0: number, x1: number, y0: number) => ({ text, confidence: 90, x0, x1, y0, y1: y0 + 13 });
-    const line = { words: [w("GIRL", 86, 112, 0), w("IS", 116, 128, 0), w("ALREADY", 197, 257, 0)], x0: 86, x1: 257, y0: 0, y1: 13 };
-    const below = { words: [w("DEAD.", 154, 190, 17)], x0: 154, x1: 190, y0: 17, y1: 30 };
-    const above = { words: [w("THIS", 150, 180, -17), w("ANNIE", 186, 225, -17)], x0: 150, x1: 225, y0: -17, y1: -4 };
-    expect(splitLinesAtGaps([above, line, below]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["THIS ANNIE", "GIRL IS ALREADY", "DEAD."]);
+    const line = { words: [w("TRAIN", 86, 112, 0), w("IS", 116, 128, 0), w("ALREADY", 197, 257, 0)], x0: 86, x1: 257, y0: 0, y1: 13 };
+    const below = { words: [w("GONE.", 154, 190, 17)], x0: 154, x1: 190, y0: 17, y1: 30 };
+    const above = { words: [w("THIS", 150, 180, -17), w("EARLY", 186, 225, -17)], x0: 150, x1: 225, y0: -17, y1: -4 };
+    expect(splitLinesAtGaps([above, line, below]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["THIS EARLY", "TRAIN IS ALREADY", "GONE."]);
     // Lettering on one side only: touching bubbles can share a line, so cut as before.
-    expect(splitLinesAtGaps([line, below]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["GIRL IS", "ALREADY", "DEAD."]);
-    expect(splitLinesAtGaps([above, line]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["THIS ANNIE", "GIRL IS", "ALREADY"]);
+    expect(splitLinesAtGaps([line, below]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["TRAIN IS", "ALREADY", "GONE."]);
+    expect(splitLinesAtGaps([above, line]).map((s) => s.words.map((x) => x.text).join(" "))).toEqual(["THIS EARLY", "TRAIN IS", "ALREADY"]);
   });
 });
 
@@ -78,7 +78,7 @@ describe("fixComicLettering", () => {
     expect(fix("...1 DON'T KNOW,")).toBe("...I DON'T KNOW,");
     expect(fix("MR. HOLLIS, T'LL HAVE A WORD")).toBe("MR. HOLLIS, I'LL HAVE A WORD");
     expect(fix("50 WHY DOES THIS")).toBe("SO WHY DOES THIS");
-    expect(fix("BARFING uP THE oo OTHER KIDS")).toBe("BARFING UP THE OTHER KIDS");
+    expect(fix("WALKING uP THE oo OTHER PATH")).toBe("WALKING UP THE OTHER PATH");
   });
   it("leaves normal sentence-case text alone", () => {
     expect(fix("Then T said no")).toBe("Then T said no");
@@ -89,12 +89,12 @@ describe("fixComicLettering dashes", () => {
   it("splits two words run together over a dash", () => {
     const ws = [
       { text: "YOUR", confidence: 93, x0: 0, y0: 0, x1: 40, y1: 14 },
-      { text: "FAILINGS--WILL", confidence: 56, x0: 50, y0: 0, x1: 190, y1: 14 },
-      { text: "INCREASE", confidence: 95, x0: 0, y0: 20, x1: 80, y1: 34 },
+      { text: "CHANCES--WILL", confidence: 56, x0: 50, y0: 0, x1: 190, y1: 14 },
+      { text: "IMPROVE", confidence: 95, x0: 0, y0: 20, x1: 80, y1: 34 },
     ];
-    const known = new Set(["your", "failings", "will", "increase"]);
+    const known = new Set(["your", "chances", "will", "improve"]);
     fixComicLettering(ws, (t) => known.has(t.toLowerCase()));
-    expect(ws.map((w) => w.text)).toEqual(["YOUR", "FAILINGS--", "WILL", "INCREASE"]);
+    expect(ws.map((w) => w.text)).toEqual(["YOUR", "CHANCES--", "WILL", "IMPROVE"]);
     expect(ws[2].x0).toBeGreaterThan(ws[1].x1);
   });
   it("leaves a dash before a non-word alone", () => {
@@ -124,7 +124,7 @@ describe("fixComicLettering: a short word read as digits", () => {
     return ws.map((w) => w.text).join(" ");
   };
   it("reads a slash after a capital word as an exclamation mark", () => {
-    expect(fixed("HOLD ON, CLEVER BRAIN/")).toBe("HOLD ON, CLEVER BRAIN!");
+    expect(fixed("HOLD ON, OVER HERE/")).toBe("HOLD ON, OVER HERE!");
     expect(fixed("AND/OR THIS")).toBe("AND/OR THIS");
   });
 
@@ -178,5 +178,36 @@ describe("fixComicLettering quotes", () => {
     const ws = [at("NOT", 0), at("*CAMPING.", 50), at("CAMPER.", 100)];
     fixComicLettering(ws, () => true);
     expect(ws.map((w) => w.text)).toEqual(["NOT", "*CAMPING.", "CAMPER."]);
+  });
+  it("drops stray trailing tilde, repairs lone J to I, and keeps decades as numbers", () => {
+    const ws = [at("WHY", 0), at("DON'T", 50), at("J", 100), at("LIKE", 140), at("1860S", 200), at("POISONS~?", 260)];
+    fixComicLettering(ws, () => true);
+    expect(ws.map((w) => w.text)).toEqual(["WHY", "DON'T", "I", "LIKE", "1860s", "POISONS?"]);
+  });
+});
+
+describe("trimWordOverlaps", () => {
+  it("clamps bloated multi-row boxes and horizontal overlaps so middle rows stay clickable", () => {
+    const b = {
+      x0: 38, y0: 405, x1: 123, y1: 434,
+      words: [
+        { text: "SENT", confidence: 92, x0: 55.1, y0: 405.7, x1: 75.4, y1: 420.9 },
+        { text: "ROBIN", confidence: 83, x0: 75.8, y0: 409.5, x1: 122.6, y1: 419.8 },
+        { text: "TO", confidence: 87, x0: 110.9, y0: 405.7, x1: 122.4, y1: 420.9 },
+        { text: "HER", confidence: 95, x0: 68.9, y0: 417.2, x1: 82.4, y1: 427.2 },
+        { text: "INTO", confidence: 96, x0: 86.4, y0: 417.2, x1: 104.1, y1: 427.2 },
+        { text: "THE", confidence: 93, x0: 108.9, y0: 417.2, x1: 122.4, y1: 427.2 },
+        { text: "EYE", confidence: 96, x0: 38.3, y0: 421.7, x1: 53.6, y1: 433.8 },
+        { text: "THE", confidence: 93, x0: 70.6, y0: 421.7, x1: 84.8, y1: 433.8 },
+      ],
+    };
+    trimWordOverlaps([b]);
+    const [sent, robin, to, her, , , eye, theBot] = b.words;
+    // Row 1 does not overlap row 2, row 3 does not overlap row 2, and EYE aligns with THE on row 3.
+    expect(sent.y1).toBeLessThan(her.y0);
+    expect(her.y1).toBeLessThan(theBot.y0);
+    expect(eye.y0).toBeGreaterThanOrEqual(her.y1);
+    // Horizontal bloat: ROBIN no longer swallows TO.
+    expect(robin.x1).toBeLessThan(to.x0);
   });
 });

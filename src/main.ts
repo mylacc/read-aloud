@@ -6,8 +6,10 @@ import type { Bubble } from "./lib/bubbles";
 import { describeCoverage, needsCheck, type PageCoverage } from "./lib/coverage";
 import { OCR_LANGUAGES } from "./lib/languages";
 import { newId, saveBook, type Book, type BookPage } from "./lib/library";
-import { FIGURE_MARKER, type PageFigure } from "./lib/figures";
-import { ocrPages } from "./lib/ocr";
+import { dropMarkers, FIGURE_MARKER, pageFurniture, type PageFigure } from "./lib/figures";
+import { keptFigures } from "./lib/bookfigures";
+import type { PreparedPage } from "./lib/staticink";
+import { checkVisionServer, configuredVisionUrl, ocrPages } from "./lib/ocr";
 import { loadDictionary, type IsWord } from "./lib/dictionary";
 import type { EpubImage } from "./lib/epubwriter";
 import { DEFAULT_QUALITY, transcribeWithClaude, type QualitySettings } from "./lib/quality";
@@ -294,8 +296,31 @@ async function extract(): Promise<void> {
     // 2. OCR every page image with the worker pool.
     const allPages = segments.flatMap((s) => (s.kind === "pages" ? s.pages : []));
     if (allPages.length) {
+      let usingVision = false;
+      if (settings.comic) {
+        const visionUrl = await checkVisionServer();
+        usingVision = Boolean(visionUrl);
+        refreshVisionStatus(visionUrl);
+        const targetUrl = configuredVisionUrl();
+        if (!usingVision && targetUrl) {
+          const ok = confirm(
+            `Apple Vision helper (${targetUrl}) is NOT running.\n\n` +
+              `Comic OCR is much more accurate with Apple Vision enabled. Start it on your Mac with:\n` +
+              `  npm run vision:serve\n` +
+              `(or install the LaunchAgent once with: bash tools/vision-ocr/install-launchagent.sh)\n\n` +
+              `Click Cancel to start Apple Vision first, or OK to continue with browser-only OCR.`,
+          );
+          if (!ok) {
+            running.abort();
+            return;
+          }
+        }
+      }
       const t0 = performance.now();
-      setProgress(0, `Loading OCR (${settings.languages.join("+")})…`);
+      setProgress(0, `Looking for reading-app toolbars on the pages…`);
+      const prepare = settings.comic ? undefined : await toolbarBlankers(segments);
+      if (signal.aborted) return;
+      setProgress(0, `Loading OCR (${settings.languages.join("+")}${usingVision ? " + Apple Vision" : ""})…`);
       await ocrPages(
         allPages.map((p) => p.blob),
         {
@@ -303,6 +328,7 @@ async function extract(): Promise<void> {
           workers: settings.workers,
           comic: settings.comic,
           signal,
+          prepare,
           onWorkerReady: (r, n) => setProgress(0, `Starting OCR workers ${r}/${n}…`),
           onPage: (res, done, total) => {
             allPages[res.index].raw = res.text;
@@ -317,7 +343,10 @@ async function extract(): Promise<void> {
               error: res.error,
             });
             const secs = (performance.now() - t0) / 1000;
-            setProgress(done / total, `OCR ${done}/${total} pages · ${(done / secs).toFixed(1)} pages/s`);
+            setProgress(
+              done / total,
+              `OCR ${done}/${total} pages${usingVision ? " · Apple Vision" : ""} · ${(done / secs).toFixed(1)} pages/s`,
+            );
             if (done % 5 === 0 || done === total) renderOutput();
           },
         },
@@ -396,6 +425,28 @@ async function extract(): Promise<void> {
   }
 }
 
+/**
+ * Screenshots taken with the reading app's toolbars showing (browser-based e-reader with
+ * pointer over the page) get them painted out before they are read, so they don't become
+ * "pictures" or swallow the first line of text. Each set of pages is checked on its own.
+ */
+async function toolbarBlankers(segs: Segment[]): Promise<((img: Blob, index: number) => Promise<PreparedPage | null>) | undefined> {
+  const { toolbarBlanker } = await import("./lib/staticink");
+  const perPage: (((img: Blob) => Promise<PreparedPage | null>) | null)[] = [];
+  for (const s of segs) {
+    if (s.kind !== "pages") continue;
+    let blank: ((img: Blob) => Promise<PreparedPage | null>) | null = null;
+    try {
+      blank = await toolbarBlanker(s.pages.map((p) => p.blob));
+    } catch (e) {
+      console.warn("Toolbar check failed", e);
+    }
+    for (let i = 0; i < s.pages.length; i++) perPage.push(blank);
+  }
+  if (!perPage.some(Boolean)) return undefined;
+  return (img, index) => perPage[index]?.(img) ?? Promise.resolve(null);
+}
+
 function toPageState(p: PageImage): PageState {
   return { name: p.name, blob: p.blob, url: URL.createObjectURL(p.blob), raw: "", confidence: 0, source: "tesseract", bubbles: [], width: 0, height: 0 };
 }
@@ -409,11 +460,15 @@ function releasePages(): void {
 /** Pictures and unreadable tables in the current text, by their marker ("Figure 3"). */
 let figureAssets = new Map<string, PageFigure>();
 
-/** Number the "[Figure]"/"[Table]" markers of OCR'd pages in reading order and remember their images. */
-function numberFigures(p: PageState, counts: { Figure: number; Table: number }): string {
+/**
+ * Number the "[Figure]"/"[Table]" markers of OCR'd pages in reading order and remember their images.
+ * Markers of the reading app's own toolbars (`furniture`, by marker order) are dropped with their paragraph.
+ */
+function numberFigures(p: PageState, counts: { Figure: number; Table: number }, furniture: (k: number) => boolean): string {
+  const figures = p.figures?.filter((_, k) => !furniture(k));
   let k = 0;
-  return p.raw.replace(FIGURE_MARKER, (m, kind: "Figure" | "Table") => {
-    const fig = p.figures?.[k++];
+  return dropMarkers(p.raw, furniture).replace(FIGURE_MARKER, (m, kind: "Figure" | "Table") => {
+    const fig = figures?.[k++];
     if (!fig?.image) return m;
     const label = `${kind} ${++counts[kind]}`;
     figureAssets.set(label, fig);
@@ -421,9 +476,21 @@ function numberFigures(p: PageState, counts: { Figure: number; Table: number }):
   });
 }
 
+/** A text book's text and the pictures its "[Figure 3]" paragraphs stand for, so the reader shows them. */
+function textWithFigures(text: string): Pick<Book, "text" | "figures"> {
+  const figures = keptFigures(text, figureAssets);
+  return figures.length ? { text, figures } : { text };
+}
+
 // For joining a table cell cut by a page break ("Effectiv" + "e Rate"); text builds without it until it loads.
 let isWord: IsWord | undefined;
 void loadDictionary().then((f) => (isWord = f));
+
+/** Each page's text with its figure markers numbered, leaving out toolbars captured with every page. */
+function pagesText(pages: PageState[], counts: { Figure: number; Table: number }): string[] {
+  const furniture = pageFurniture(pages);
+  return pages.map((p, i) => numberFigures(p, counts, (k) => furniture.has(`${i}:${k}`)));
+}
 
 function buildText(): string {
   const cleanup = readCleanup();
@@ -434,7 +501,7 @@ function buildText(): string {
       s.kind === "epub"
         ? s.epub.text
         : joinPages(
-            (cleanup.dropPageNumbers ? dropRunningHeads : (t: string[]) => t)(s.pages.map((p) => numberFigures(p, counts))).map((t) => cleanPage(t, cleanup)),
+            (cleanup.dropPageNumbers ? dropRunningHeads : (t: string[]) => t)(pagesText(s.pages, counts)).map((t) => cleanPage(t, cleanup)),
             cleanup,
             s.pages.map((p, i) => !!(p.rowCut?.top && s.pages[i - 1]?.rowCut?.bottom)),
             isWord,
@@ -657,7 +724,7 @@ function init(): void {
     setTimeout(() => ($("copied").hidden = true), 1500);
   });
   $("read-text-btn").addEventListener("click", () =>
-    void openInReader({ kind: "text", text: $<HTMLTextAreaElement>("output").value }),
+    void openInReader({ kind: "text", ...textWithFigures($<HTMLTextAreaElement>("output").value) }),
   );
   $("read-pages-btn").addEventListener("click", () =>
     void openInReader({ kind: "pages", comic: lastComic }, async () => {
@@ -719,7 +786,7 @@ let saving = false;
  * errors show right under the buttons; a big book takes minutes to upload.
  */
 async function openInReader(
-  content: Pick<Book, "kind" | "text" | "comic">,
+  content: Pick<Book, "kind" | "text" | "comic" | "figures">,
   makePages?: () => Promise<BookPage[]>,
 ): Promise<void> {
   if (saving) return;
@@ -767,5 +834,29 @@ async function openInReader(
   }
 }
 
+function refreshVisionStatus(connectedUrl: string | null): void {
+  const badge = document.getElementById("vision-badge");
+  const note = document.getElementById("vision-note");
+  if (!badge || !note) return;
+  const available = Boolean(connectedUrl);
+  const targetUrl = connectedUrl ?? configuredVisionUrl();
+  badge.classList.toggle("on", available);
+  badge.classList.toggle("warn", !available);
+  badge.textContent = available ? "Apple Vision ready" : "Apple Vision off";
+  note.textContent = available
+    ? `Local Apple Vision helper connected (${connectedUrl}) — active for comic pages.`
+    : targetUrl
+      ? `Apple Vision helper not detected at ${targetUrl} — run npm run vision:serve on your Mac for best comic accuracy.`
+      : "Apple Vision helper disabled in browser settings (localStorage ebooks-vision-url = off).";
+}
+
+async function probeVisionBadge(): Promise<void> {
+  const badge = document.getElementById("vision-badge");
+  if (badge) badge.textContent = "checking…";
+  refreshVisionStatus(await checkVisionServer());
+}
+
 init();
-initBugReport(() => ({ page: "Ebooks to Text (converter)" }));
+document.getElementById("vision-refresh")?.addEventListener("click", () => void probeVisionBadge());
+void probeVisionBadge();
+initBugReport(() => ({ page: "Read Aloud — Book Maker" }));

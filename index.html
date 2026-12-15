@@ -29,8 +29,12 @@
         </div>
 
         <details class="opts" open>
-          <summary>OCR</summary>
+          <summary>OCR <span id="vision-badge" class="badge">checking…</span></summary>
           <label class="check"><input id="opt-comic" type="checkbox" /> Graphic novel / comic pages (finds text in speech bubbles)</label>
+          <div id="vision-row" class="vision-row">
+            <span id="vision-note" class="note">Checking local Apple Vision helper…</span>
+            <button id="vision-refresh" type="button" class="link">↻ Check</button>
+          </div>
           <div class="row">
             <label for="workers">Parallel workers</label>
             <input id="workers" type="number" min="1" max="8" value="4" />

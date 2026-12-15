@@ -310,6 +310,27 @@ a { color: var(--accent); }
   text-align: center;
 }
 .demo-banner .btn { padding: 2px 12px; min-height: 0; background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+.reread-banner {
+  position: sticky;
+  top: 0;
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 16px;
+  background: #23596e;
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+.reread-banner[hidden] { display: none; }
+.reread-banner.done { background: #266b43; }
+.reread-banner.paused { background: #8a5a14; }
+.reread-banner.error { background: #a63228; }
+.reread-banner .btn { padding: 2px 12px; min-height: 0; background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+.demo-mode .reread-banner { top: var(--demo-h, 36px); }
 .demo-mode .bar { top: var(--demo-h, 36px); }
 .grownups-foot { padding: 24px 16px 40px; text-align: center; }
 .grownups-btn { opacity: 0.7; font-size: 14px; }
@@ -398,3 +419,20 @@ span.hint-hear { display: inline-block; cursor: default; }
 .cv-cell.glued.glued-last { box-shadow: inset -2px 2px 0 var(--accent), inset 0 -2px 0 var(--accent); border-radius: 0 6px 6px 0; }
 .cv-cell.glued.glued-first.glued-last { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 6px; }
 .cv-card.no-cv .cv-u { display: none; }
+
+/* Pictures in text books (charts, photos, tables kept as images): fit the column, tap for full screen. */
+.text-reader .fig { margin: 1.2em 0; text-align: center; }
+.text-reader .fig img { max-width: 100%; height: auto; border-radius: 6px; cursor: zoom-in; }
+.trimming .text-reader .fig { cursor: pointer; border-radius: 8px; outline: 1px dashed var(--muted); outline-offset: 4px; }
+.trimming .text-reader .fig img { cursor: pointer; }
+.trimming .text-reader .fig.trim-sel img { opacity: 0.4; }
+.fig-zoom { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: rgb(0 0 0 / 0.92); }
+.fig-zoom::backdrop { background: rgb(0 0 0 / 0.6); }
+.fig-zoom-stage { width: 100%; height: 100%; overflow: auto; display: flex; }
+.fig-zoom-stage img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.fig-zoom.zoomed .fig-zoom-stage img { max-width: none; max-height: none; height: auto; cursor: zoom-out; }
+.fig-zoom-close {
+  position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; width: 44px; height: 44px;
+  border: 0; border-radius: 50%; background: rgb(255 255 255 / 0.18); color: #fff; font-size: 22px; cursor: pointer;
+}
+.text-reader .fig + .fig-caption { margin-top: -0.6em; text-align: center; font-size: 0.8em; color: var(--muted); }

@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { FIGURE_LINE, isCaption } from "./bookfigures";
 import { isTable } from "./cleanup";
 import { BULLET, LIST_ITEM, listItems } from "./layout";
 
@@ -29,7 +30,7 @@ export interface EpubImage {
   height: number;
 }
 
-const IMAGE_MARKER = /^\[((?:Figure|Table) \d+)\]$/;
+const IMAGE_MARKER = FIGURE_LINE;
 
 const CHAPTER_WORD =
   /^(?:chapter|part|book|volume|prologue|epilogue|introduction|preface|foreword|afterword|interlude|appendix|acknowledg(?:e)?ments?|contents|dedication|author'?s note)\b/i;
@@ -214,9 +215,6 @@ export function listHtml(p: string): string {
   return `<${tag}${attrs}>\n${items}\n</${tag}>`;
 }
 
-/** A caption under a picture: "Figure 2. Rainfall by month", "Table 3: Prices", "Fig. 4". */
-const CAPTION = /^(?:fig(?:ure)?\.?|table|chart|map|plate|diagram|illustration)\s*[\dIVXLC]+\b/i;
-
 function paragraphsHtml(paras: string[], images: Record<string, EpubImage>, used: Set<string>): string {
   const out: string[] = [];
   for (let i = 0; i < paras.length; i++) {
@@ -227,7 +225,7 @@ function paragraphsHtml(paras: string[], images: Record<string, EpubImage>, used
       used.add(marker[1]);
       // The book's own caption, when one follows, goes with the picture and describes it.
       const next = paras[i + 1];
-      const caption = next && !next.includes("\n") && next.length <= 400 && CAPTION.test(next) ? next : "";
+      const caption = next && isCaption(next) ? next : "";
       if (caption) i++;
       out.push(
         `<figure><img src="${imageFile(marker[1])}" alt="${escapeXml(caption || marker[1])}" width="${img.width}" height="${img.height}"/>` +

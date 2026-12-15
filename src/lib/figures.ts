@@ -740,6 +740,71 @@ export function tableText(rows: string[][]): string {
   return rows.map((r) => r.map((c) => c.replace(/\s+/g, " ").trim()).join("\t")).join("\n");
 }
 
+/** A page as read, for telling the reading app's own toolbars apart from the book's pictures. */
+export interface FigurePlaces {
+  width: number;
+  height: number;
+  /** The page's picture regions, in the order of its "[Figure]"/"[Table]" markers. */
+  figures?: { box: Box }[];
+}
+
+/** How far apart (fraction of the page) two boxes on different pages can be and still be "the same place". */
+const SAME_PLACE = 0.025;
+
+/**
+ * The picture regions that are part of the screen, not the book: a reading
+ * app's toolbar or progress slider captured with every page. Those sit in the
+ * same box on page after page, which a book's own charts don't. A region counts
+ * as furniture when the same box comes back on at least 3 pages and either it is
+ * a band along the top or bottom edge, or it is on a fifth of all the pages.
+ * Keys are "page:figure" (0-based, figure in marker order).
+ */
+export function pageFurniture(pages: FigurePlaces[]): Set<string> {
+  const boxes = pages.flatMap((p, i) =>
+    p.width > 0 && p.height > 0
+      ? (p.figures ?? []).map((f, k) => ({
+          key: `${i}:${k}`,
+          page: i,
+          x0: f.box.x0 / p.width,
+          y0: f.box.y0 / p.height,
+          x1: f.box.x1 / p.width,
+          y1: f.box.y1 / p.height,
+        }))
+      : [],
+  );
+  const out = new Set<string>();
+  if (pages.length < 3) return out;
+  const near = (a: number, b: number) => Math.abs(a - b) <= SAME_PLACE;
+  for (const b of boxes) {
+    const onPages = new Set([b.page]);
+    for (const o of boxes)
+      if (o.page !== b.page && near(o.x0, b.x0) && near(o.y0, b.y0) && near(o.x1, b.x1) && near(o.y1, b.y1)) onPages.add(o.page);
+    if (onPages.size < 3) continue;
+    const edgeBand = (b.y0 <= 0.05 || b.y1 >= 0.95) && b.y1 - b.y0 <= 0.25 && b.x1 - b.x0 >= 0.5;
+    if (edgeBand || onPages.size >= pages.length / 5) out.add(b.key);
+  }
+  return out;
+}
+
+/**
+ * Regions without those lying (almost) wholly inside a bigger picture on the same page:
+ * part of it, already in its crop (e.g. chart rows detected separately as tables).
+ */
+export function withoutNested<T extends { kind: string; box: Box }>(regions: T[]): T[] {
+  const area = (b: Box) => Math.max(0, b.x1 - b.x0) * Math.max(0, b.y1 - b.y0);
+  const overlap = (a: Box, b: Box) => area({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+  return regions.filter((r) => !regions.some((o) => o !== r && o.kind === "figure" && area(o.box) > area(r.box) && overlap(r.box, o.box) >= 0.8 * area(r.box)));
+}
+
+/** A page's text without the markers of the given figures (by marker order), and their paragraphs. */
+export function dropMarkers(text: string, drop: (k: number) => boolean): string {
+  let k = 0;
+  return text
+    .split("\n\n")
+    .filter((para) => !(/^\[(?:Figure|Table)\]$/.test(para) && drop(k++)))
+    .join("\n\n");
+}
+
 /**
  * Put tables and figure markers between a page's paragraphs by position:
  * each goes before the first paragraph that starts below it.

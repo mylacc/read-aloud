@@ -107,6 +107,13 @@ const BAR_SHARE = 0.85;
  * a dark-theme ebook.
  */
 const BAR_SPREAD = 0.2;
+/**
+ * The page-turn arrow is narrow: past this share of the width (or height) of peeled "bar"
+ * lines carrying anything, the bars are a dark-theme page's margin with text in it (for
+ * example, columns left and right of a white chart that are black except for a short
+ * paragraph above the chart).
+ */
+const ARROW_SHARE = 0.08;
 
 type Bounds = { x0: number; y0: number; x1: number; y1: number };
 
@@ -136,17 +143,25 @@ export function contentBoxOf(d: Uint8ClampedArray, w: number, h: number): (Bound
   const rowBar = (y: number, x0: number, x1: number) => isBar(x1 - x0 + 1, (i) => dark(x0 + i, y));
   // 1. Peel black bars off each edge.
   let [l, t, r, btm] = [0, 0, w - 1, h - 1];
-  while (l < r && colBar(l, t, btm)) l++;
-  while (r > l && colBar(r, t, btm)) r--;
-  while (t < btm && rowBar(t, l, r)) t++;
-  while (btm > t && rowBar(btm, l, r)) btm--;
+  /** Peeled lines with anything on them, across the columns and across the rows. */
+  let inkCols = 0;
+  let inkRows = 0;
+  const anyInk = (len: number, at: (i: number) => [number, number]) => {
+    for (let i = 0; i < len; i++) if (!dark(...at(i))) return 1;
+    return 0;
+  };
+  for (; l < r && colBar(l, t, btm); l++) inkCols += anyInk(btm - t + 1, (i) => [l, t + i]);
+  for (; r > l && colBar(r, t, btm); r--) inkCols += anyInk(btm - t + 1, (i) => [r, t + i]);
+  for (; t < btm && rowBar(t, l, r); t++) inkRows += anyInk(r - l + 1, (i) => [l + i, t]);
+  for (; btm > t && rowBar(btm, l, r); btm--) inkRows += anyInk(r - l + 1, (i) => [l + i, btm]);
+  const textInBars = inkCols > w * ARROW_SHARE || inkRows > h * ARROW_SHARE;
   // A mostly black page (a night scene) is content, not bars. So is a dark-theme page (mostly
   // black inside the "bars"): its margin is as black as any bar, and a row or column through
   // one short line of text (a running head, the last line of a poem) looks like bar too.
   let inside = 0;
   for (let y = t; y <= btm; y++) for (let x = l; x <= r; x++) inside += Number(dark(x, y));
   const darkPage = inside >= (r - l + 1) * (btm - t + 1) * 0.6;
-  if (r - l < w * 0.3 || btm - t < h * 0.3 || darkPage) [l, t, r, btm] = [0, 0, w - 1, h - 1];
+  if (r - l < w * 0.3 || btm - t < h * 0.3 || darkPage || textInBars) [l, t, r, btm] = [0, 0, w - 1, h - 1];
   // 2. Inside the bars, trim a plain margin the colour of the corner.
   const i0 = (t * w + l) * 4;
   const [br, bg, bb] = [d[i0], d[i0 + 1], d[i0 + 2]];

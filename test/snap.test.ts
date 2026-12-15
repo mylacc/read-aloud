@@ -58,4 +58,16 @@ describe("contentBoxOf", () => {
     });
     expect(contentBoxOf(d, 200, 100)).toMatchObject({ x0: 10, y0: 2, x1: 195, y1: 95 });
   });
+
+  it("keeps a dark-theme paragraph above a white chart", () => {
+    // 200x100 black page: four grey lines at x 10..190 on rows 5..25 (under BAR_SPREAD of a
+    // column), then a white chart at x 60..140 on rows 35..95. Peeling the black columns down
+    // to the chart would take the paragraph into the "content" as part of the picture.
+    const d = img(200, 100, (x, y) => {
+      const para = y >= 5 && y < 25 && (y - 5) % 5 < 2 && x >= 10 && x <= 190;
+      const chart = y >= 35 && y <= 95 && x >= 60 && x <= 140;
+      return chart ? [255, 255, 255] : para ? [170, 170, 170] : [0, 0, 0];
+    });
+    expect(contentBoxOf(d, 200, 100)).toMatchObject({ x0: 10, y0: 5, x1: 190, y1: 95, bars: { x0: 0, y0: 0, x1: 199, y1: 99 } });
+  });
 });

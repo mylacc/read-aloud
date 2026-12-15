@@ -96,7 +96,7 @@ export function groupBubbles(lines: LineBox[]): Bubble[] {
   // Lines top to bottom by where most of their words sit, not by the line's top edge: one
   // word with a tall box (a stray bar off the bubble's outline, a box reaching up into the
   // line above) lifts that edge, and its whole line would be read a line too early
-  // ("five bright stars. Only I Eleanor is one of the judges...").
+  // ("five bright lanterns. Only I Nora is one of the guides...").
   const middle = (l: LineBox) => {
     const c = l.words.map((w) => (w.y0 + w.y1) / 2).sort((a, b) => a - b);
     return c.length % 2 ? c[c.length >> 1] : (c[c.length / 2 - 1] + c[c.length / 2]) / 2;
@@ -139,8 +139,8 @@ export function bubbleText(b: Bubble): string {
  * Not where words on the lines just above and just below both run across the gap's middle: two
  * bubbles have a gutter between them all the way down (touching bubbles can share a line above
  * or below, so one side isn't enough), and that is lettering inside one bubble whose gap held a
- * word nobody could read ("GIRL IS ~yawn~ ALREADY / DEAD.", its
- * small whispered "yawn" unread: cut there, "DEAD." under the gap joined neither half and
+ * word nobody could read ("TRAIN IS ~yawn~ ALREADY / GONE.", its
+ * small whispered "yawn" unread: cut there, "GONE." under the gap joined neither half and
  * became a bubble of its own, read after the bubble beside it).
  */
 export function splitLinesAtGaps(lines: LineBox[], columns = true): LineBox[] {
@@ -190,7 +190,7 @@ export function splitLinesAtGaps(lines: LineBox[], columns = true): LineBox[] {
       // Or, for a gap only a little wider than the cut, a word on the very next line up or down over
       // it: Tesseract's box for "MANY" fell short of the word, leaving "SO / MANY TIMES." a gap of
       // 2.4 letters that read "SO TIMES. MANY". (Touching bubbles can share a line, and
-      // their gap is wider: "GIRL IS | ALREADY", 5 letters.) Read surely on both sides: an unsure
+      // their gap is wider: "TRAIN IS | ALREADY", 5 letters.) Read surely on both sides: an unsure
       // scrap past the gap is the bubble's outline ("Nora A").
       const sure = [a, b].every((o) => o.confidence >= 60 && /\p{L}{2}/u.test(o.text));
       const near = (o: WordBox) =>
@@ -276,7 +276,7 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
   if (isWord) joinSplitWords(words, isWord);
   for (let i = words.length - 1; i >= 0; i--) {
     const w = words[i];
-    // A slanted "!" after a word read as a slash ("CLEVER BRAIN/"; "BRAMWELL/").
+    // A slanted "!" after a word read as a slash ("OVER HERE/"; "BRAMWELL/").
     if (/^\p{Lu}[\p{Lu}'’-]+\/$/u.test(w.text)) w.text = w.text.slice(0, -1) + "!";
     // Its stroke read as a slash or an apostrophe and its dot as the "!" ("AGGL/!", "WAGH’!").
     else if (/^\p{Lu}[\p{Lu}-]*\p{Lu}[\/’']!$/u.test(w.text)) w.text = w.text.slice(0, -2) + "!";
@@ -300,9 +300,15 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
       lead = lead.slice(0, -1);
       c = "I" + c;
     }
+    // A wavy mark closing a word that opened with none is no whisper's mark: a trailing
+    // question mark's curl read twice.
+    if (trail.includes("~") && !lead.includes("~") && !words.slice(0, i).some((o) => /^[^\p{L}]*~/u.test(o.text))) trail = trail.replace(/~/g, "");
     // "I...I" with its bars read as ones ("1.I", "1.1").
     if (/^[1Il|]\.{1,3}[1Il|]$/.test(c)) c = "I...I";
     else if (/^[1Tl|]$/.test(c)) c = "I";
+    // A bold italic I read as J ("WHY DON'T J GO NOW"): a lone J between words
+    // is no word. (Not "J." of a name's initials.)
+    else if (c === "J" && !lead && !trail.includes(".") && /\p{L}{2}/u.test(words[i - 1]?.text ?? "") && /\p{L}{2}/u.test(words[i + 1]?.text ?? "")) c = "I";
     // A bold capital I with its serifs read as "TI" ("I SUPPOSE TI COULD"); no word is "TI".
     else if (c === "TI") c = "I";
     // "IT'S" with its bar of an I and its apostrophe unseen ("GUESS TS BEEN A WHILE");
@@ -326,6 +332,9 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
       // A short bold word read as digits between words: "BEEN GONE 700 LONG" ("TOO").
       // Only when its letters make a word: a number in a sentence ("ABOUT 100 YEARS") makes none.
       c = c.replace(/[0157]/g, (d) => ({ "0": "O", "1": "I", "5": "S", "7": "T" })[d]!);
+    } else if (/^\d{3}0S$/.test(c)) {
+      // A decade ("1860S") is a number, not the letters "IBGOS".
+      c = c.slice(0, -1) + "s";
     } else if (/\p{Lu}/u.test(c) && /\d/.test(c) && !/\p{Ll}/u.test(c)) {
       // Digits inside a capital-letter word are misread letters: "6O0D" → "GOOD".
       const fixed = c.replace(/[01568]/g, (d) => ({ "0": "O", "1": "I", "5": "S", "6": "G", "8": "B" })[d]!);
@@ -346,7 +355,7 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
     }
     // One-letter repairs that turn a non-word into a word ("BECALISE" → "BECAUSE").
     if (isWord && /\p{L}{2}/u.test(c)) c = correctWord(c, isWord);
-    // Two words run together over a dash ("YOUR FAILINGS--WILL INCREASE"):
+    // Two words run together over a dash ("YOUR CHANCES--WILL IMPROVE"):
     // two words, the first keeping the dash, so each can be tapped and said.
     const dashed = c.match(/^(\p{Lu}[\p{Lu}'’]*)(--|—)(\p{Lu}[\p{Lu}'’]*)$/u);
     const parts = dashed && isWord && [dashed[1], dashed[3]].every((p) => isWord(p.replace(/['’]/g, "")) || isWord(p))
@@ -388,5 +397,72 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
       const w = words[k];
       if (w.confidence < 60 && w.text.replace(/[^\p{L}]/gu, "").length <= 2 && w.y1 - w.y0 >= 1.6 * mid) words.splice(k, 1);
     }
+  }
+}
+
+/**
+ * Trim bloated OCR word boxes that overlap neighboring lines vertically or adjacent
+ * words horizontally inside a bubble, so every row and word stays cleanly clickable.
+ */
+export function trimWordOverlaps(bubbles: Bubble[]): void {
+  for (const b of bubbles) {
+    const ws = b.words;
+    if (ws.length < 2) continue;
+    const cy = ws.map((w) => (w.y0 + w.y1) / 2);
+    const h = ws.map((w) => Math.max(1, w.y1 - w.y0));
+    // 1. Vertical overlap between distinct lines: split at the midpoint of their original centers.
+    const trimmedTop = new Float64Array(ws.length).fill(-Infinity);
+    const trimmedBot = new Float64Array(ws.length).fill(Infinity);
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i + 1; j < ws.length; j++) {
+        const ai = cy[i] <= cy[j] ? i : j;
+        const ci = cy[i] <= cy[j] ? j : i;
+        const a = ws[ai];
+        const c = ws[ci];
+        const minH = Math.min(h[ai], h[ci]);
+        if (cy[ci] - cy[ai] < Math.max(2.5, 0.35 * minH)) continue;
+        if (Math.min(a.x1, c.x1) <= Math.max(a.x0, c.x0)) continue;
+        if (a.y1 <= c.y0) continue;
+        const mid = (cy[ai] + cy[ci]) / 2;
+        if (mid > a.y0 + 2) {
+          a.y1 = Math.min(a.y1, mid - 0.25);
+          trimmedBot[ai] = Math.min(trimmedBot[ai], a.y1);
+        }
+        if (mid < c.y1 - 2) {
+          c.y0 = Math.max(c.y0, mid + 0.25);
+          trimmedTop[ci] = Math.max(trimmedTop[ci], c.y0);
+        }
+      }
+    }
+    // Propagate trimmed line top/bottom edges to sibling words on the same visual row.
+    for (let i = 0; i < ws.length; i++) {
+      if (trimmedTop[i] === -Infinity && trimmedBot[i] === Infinity) continue;
+      for (let j = 0; j < ws.length; j++) {
+        if (j === i || Math.abs(cy[j] - cy[i]) > 2) continue;
+        if (trimmedTop[i] !== -Infinity && trimmedTop[i] < ws[j].y1 - 2) ws[j].y0 = Math.max(ws[j].y0, trimmedTop[i]);
+        if (trimmedBot[i] !== Infinity && trimmedBot[i] > ws[j].y0 + 2) ws[j].y1 = Math.min(ws[j].y1, trimmedBot[i]);
+      }
+    }
+    // 2. Horizontal overlap between adjacent words on the same line.
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i + 1; j < ws.length; j++) {
+        const minH = Math.min(h[i], h[j]);
+        if (Math.abs(cy[i] - cy[j]) >= 0.5 * minH) continue;
+        const a = ws[i].x0 <= ws[j].x0 ? ws[i] : ws[j];
+        const c = ws[i].x0 <= ws[j].x0 ? ws[j] : ws[i];
+        const ovY = Math.min(a.y1, c.y1) - Math.max(a.y0, c.y0);
+        if (ovY <= 0.4 * Math.min(Math.max(1, a.y1 - a.y0), Math.max(1, c.y1 - c.y0))) continue;
+        if (a.x1 <= c.x0) continue;
+        if (a.x1 >= c.x1 - 1) {
+          // Left word's bloated box swallowed the right word: stop before the right word.
+          if (c.x0 > a.x0 + 2) a.x1 = Math.min(a.x1, c.x0 - 0.5);
+        } else {
+          const midX = (c.x0 + a.x1) / 2;
+          if (midX > a.x0 + 2) a.x1 = midX - 0.25;
+          if (midX < c.x1 - 2) c.x0 = midX + 0.25;
+        }
+      }
+    }
+    Object.assign(b, unionBox(ws));
   }
 }

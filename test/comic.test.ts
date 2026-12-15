@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { darkCaptionBoxes, detectBubbles, lightTextToDark, type Pixels } from "../src/lib/comic";
+import { darkCaptionBoxes, detectBubbles, lightTextToDark, stretchPaleInk, type Pixels } from "../src/lib/comic";
 
 function canvas(w: number, h: number, bg: [number, number, number]): Pixels & { set(x: number, y: number, c: [number, number, number]): void } {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -76,7 +76,7 @@ describe("touching bubbles", () => {
 
 describe("a stack of overlapping bubbles", () => {
   it("keeps bubbles stacked down a panel, each overlapping the next, instead of dropping them", () => {
-    // Like Atlas's four bubbles on Zylar page 105: one staircase-shaped white region.
+    // Four staggered speech bubbles forming one staircase-shaped white region.
     const img = canvas(700, 500, [150, 120, 90]);
     for (const [cx, cy] of [[150, 100], [215, 140], [150, 180], [225, 222]] as const) {
       for (let y = cy - 24; y <= cy + 24; y++) for (let x = cx - 75; x <= cx + 75; x++) if (((x - cx) / 75) ** 2 + ((y - cy) / 24) ** 2 <= 1) img.set(x, y, WHITE);
@@ -228,5 +228,22 @@ describe("black caption boxes", () => {
     const img = canvas(700, 500, [200, 90, 90]);
     for (let y = 100; y < 300; y++) for (let x = 100; x < 400; x++) img.set(x, y, (y >> 3) % 2 ? CREAM : INK);
     expect(darkCaptionBoxes(img)).toEqual([]);
+  });
+});
+
+describe("pale coloured lettering on white bubbles", () => {
+  it("detects a white bubble lettered in pale turquoise and stretches its contrast", () => {
+    const img = canvas(400, 300, [140, 110, 170]);
+    const TURQ: [number, number, number] = [165, 160, 200];
+    ellipse(img, 200, 150, 70, 40, false);
+    for (let x = 155; x < 245; x += 9) for (let y = 135; y < 165; y += 14) for (let dx = 0; dx < 4; dx++) for (let dy = 0; dy < 7; dy++) img.set(x + dx, y + dy, TURQ);
+    const found = detectBubbles(img);
+    expect(found.length).toBe(1);
+    expect(found[0].paleInk).toBe(true);
+    const values = [254, 254, 254, 254, 254, 165, 170];
+    const data = new Uint8ClampedArray(values.flatMap((v) => [v, v, v, 255]));
+    stretchPaleInk(data, new Uint8Array(values.length).fill(1));
+    expect(data[0]).toBe(255);
+    expect(data[5 * 4]).toBe(0);
   });
 });

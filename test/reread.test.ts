@@ -51,12 +51,12 @@ describe("mergeReread", () => {
     expect(text(mergeReread(saved, fresh).bubbles)).toEqual(["YOU STOLE MARK'S"]);
   });
 
-  const isWord = makeIsWord(new Set(["in", "your", "dreams", "clever", "brain", "rain", "so", "the", "didn't", "grove"]));
+  const isWord = makeIsWord(new Set(["in", "your", "dreams", "bright", "train", "rain", "so", "the", "didn't", "grove"]));
 
   it("replaces an old misread that is no word, even with more letters", () => {
-    const saved = [bubble(w("INY", 0, 0, { x1: 50 }), w("YOUR", 40), w("CLEVER", 0, 30), w("RAIN.", 17, 60))];
-    const fresh = [bubble(w("IN", 0), w("YOUR", 40), w("CLEVER", 0, 30), w("BRAIN.", 0, 60))];
-    expect(text(mergeReread(saved, fresh, isWord).bubbles)).toEqual(["IN YOUR CLEVER BRAIN."]);
+    const saved = [bubble(w("INY", 0, 0, { x1: 50 }), w("YOUR", 40), w("BRIGHT", 0, 30), w("RAIN.", 17, 60))];
+    const fresh = [bubble(w("IN", 0), w("YOUR", 40), w("BRIGHT", 0, 30), w("TRAIN.", 0, 60))];
+    expect(text(mergeReread(saved, fresh, isWord).bubbles)).toEqual(["IN YOUR BRIGHT TRAIN."]);
   });
 
   it("keeps a saved real word over an unsure new read that is no word", () => {
@@ -196,6 +196,32 @@ describe("mergeReread", () => {
     it("adds no new junk: a lone unsure mark, or a scrap over a word read again beside it", () => {
       expect(merge([at("to", 0, 30)], [at("7", 200, 210, 42), at("to", 0, 30)])).toEqual(["to"]);
       expect(merge([at("EVERY", 100, 180, 94), at("NO", 200, 250)], [at("EVERY", 100, 180, 94), at("RY", 160, 190, 77), at("NO", 200, 250)])).toEqual(["EVERY NO"]);
+    });
+    it("trims overlapping word boxes kept from an older read", () => {
+      const sv = [
+        { text: "SENT", confidence: 92, x0: 55.1, y0: 405.7, x1: 75.4, y1: 420.9 },
+        { text: "ROBIN", confidence: 83, x0: 75.8, y0: 409.5, x1: 122.6, y1: 419.8 },
+        { text: "TO", confidence: 87, x0: 110.9, y0: 405.7, x1: 122.4, y1: 420.9 },
+        { text: "HER", confidence: 95, x0: 68.9, y0: 417.2, x1: 82.4, y1: 427.2 },
+      ];
+      const fr = [
+        { text: "SENT", confidence: 92, x0: 55.1, y0: 405.7, x1: 75.4, y1: 417.4 },
+        { text: "TO", confidence: 87, x0: 110.9, y0: 405.7, x1: 122.4, y1: 417.4 },
+        { text: "HER", confidence: 95, x0: 68.9, y0: 417.9, x1: 82.4, y1: 424.7 },
+      ];
+      const merged = mergeReread([bubble(...sv)], [bubble(...fr)], () => true).bubbles[0].words;
+      const robin = merged.find((x) => x.text === "ROBIN")!;
+      const to = merged.find((x) => x.text === "TO")!;
+      const her = merged.find((x) => x.text === "HER")!;
+      expect(robin.x1).toBeLessThan(to.x0);
+      expect(robin.y1).toBeLessThan(her.y0);
+    });
+    it("preserves reading order of a completely hand-transcribed sideways page", () => {
+      const saved = [
+        bubble({ text: "SECOND", confidence: 100, x0: 20, y0: 200, x1: 80, y1: 220 }),
+        bubble({ text: "FIRST", confidence: 100, x0: 20, y0: 20, x1: 80, y1: 40 }),
+      ];
+      expect(text(mergeReread(saved, []).bubbles)).toEqual(["SECOND", "FIRST"]);
     });
   });
 });

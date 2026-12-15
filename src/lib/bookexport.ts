@@ -1,4 +1,5 @@
 import { bubbleText } from "./bubbles";
+import type { EpubImage } from "./epubwriter";
 import type { Book } from "./library";
 import { speakable } from "./speech";
 
@@ -30,7 +31,10 @@ export function bookTxt(b: Book): Blob {
 }
 
 export async function bookEpub(b: Book): Promise<Blob> {
-  const { buildEpub } = await import("./epubwriter");
-  const bytes = await buildEpub(bookText(b), { title: b.title });
+  const [{ buildEpub }, { figureBlob }] = await Promise.all([import("./epubwriter"), import("./library")]);
+  // Text books' pictures go in where their "[Figure 3]" paragraphs are.
+  const images: Record<string, EpubImage> = {};
+  for (const f of b.figures ?? []) images[f.label] = { data: new Uint8Array(await (await figureBlob(f)).arrayBuffer()), width: f.width, height: f.height };
+  const bytes = await buildEpub(bookText(b), { title: b.title, images });
   return new Blob([bytes as BlobPart], { type: "application/epub+zip" });
 }

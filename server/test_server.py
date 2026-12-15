@@ -63,7 +63,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(got["pages"], {"1": [{"text": "c", "x0": 0, "y0": 0, "x1": 5, "y1": 4}]})
         self.assertEqual(self.req("GET", "/api/books/nobook1/words?pages=0")[0], 200)
         self.assertEqual(self.req("GET", "/api/books/abc123/words?pages=x")[0], 400)
-        self.assertEqual(json.loads(self.req("GET", "/api/health")[2])["api"], 3)
+        self.assertEqual(json.loads(self.req("GET", "/api/health")[2])["api"], 4)
 
         books = json.loads(self.req("GET", "/api/books")[2])
         self.assertEqual(books[0]["removedPages"], [{"index": 3, "at": 7}])
@@ -82,6 +82,31 @@ class ServerTest(unittest.TestCase):
         self.req("POST", "/api/events", {"events": [{"id": "late", "type": "tap", "t": 0, "session": "s", "book": "abc123"}]})
         evs = json.loads(self.req("GET", "/api/events")[2])["events"]
         self.assertEqual((len(evs), evs[0]["id"]), (301, "late"))
+
+    def test_text_book_pictures(self):
+        """Text books keep their charts and photos: one image file per entry of meta "figures"."""
+        png = b"\x89PNG\r\n\x1a\nfake"
+        self.assertEqual(self.req("PUT", "/api/books/txt1234/figures/1", png, "image/png")[0], 200)
+        status, _, body = self.req("PUT", "/api/books/txt1234/figures/2", b"\xff\xd8jpeg", "image/jpeg")
+        self.assertEqual((status, json.loads(body)["src"]), (200, "/api/books/txt1234/figures/2"))
+        self.assertEqual(self.req("PUT", "/api/books/txt1234/figures/3", b"x", "text/plain")[0], 415)
+        meta = {"title": "Money", "kind": "text", "created": 1, "opened": 1, "position": 0, "text": "Hi.\n\n[Figure 1]\n\n[Figure 2]",
+                "figures": [{"label": "Figure 1", "width": 40, "height": 30, "src": "dropped", "image": "dropped"},
+                            {"label": "Figure 2", "width": 40, "height": 30}]}
+        self.assertEqual(self.req("PUT", "/api/books/txt1234", meta)[0], 200)
+        stored = json.loads((self.root / "data" / "books" / "txt1234" / "meta.json").read_text())
+        self.assertEqual(stored["figures"][0], {"label": "Figure 1", "width": 40, "height": 30})
+        got = json.loads(self.req("GET", "/api/books/txt1234")[2])
+        self.assertEqual([f["src"] for f in got["figures"]], ["/api/books/txt1234/figures/1", "/api/books/txt1234/figures/2"])
+        status, headers, body = self.req("GET", "/api/books/txt1234/figures/1?v=1")
+        self.assertEqual((status, headers["Content-Type"], body), (200, "image/png", png))
+        self.assertEqual(self.req("GET", "/api/books/txt1234/figures/9")[0], 404)
+        # A save that lists fewer pictures drops the files past the end; page images are not touched.
+        meta["figures"] = meta["figures"][:1]
+        self.req("PUT", "/api/books/txt1234", meta)
+        self.assertEqual(self.req("GET", "/api/books/txt1234/figures/2")[0], 404)
+        self.assertEqual(self.req("GET", "/api/books/txt1234/figures/1")[0], 200)
+        self.assertEqual(self.req("PUT", "/api/books/txt1234", {**meta, "figures": "nope"})[0], 400)
 
     def test_book_lifecycle(self):
         meta = {"title": "Comic", "kind": "pages", "created": 1, "opened": 5, "position": 0, "comic": True,
