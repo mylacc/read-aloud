@@ -107,7 +107,7 @@ describe("words next to a reported word", () => {
   const inBubble = (w: WordBox) => w.y0 < 200;
 
   it(`keeps a small "a" on a line of words that only the whole-page read found`, () => {
-    // "found a shiny brass key" on a black caption no bubble read covered.
+    // A lowercase "a" on a dark caption missed by the bubble read.
     const have = [word("found", 100, 300, 95), word("me", 140, 300, 95), word("shiny", 190, 300, 95)];
     const got = rescueWords(have, [word("a", 166, 300, 94, 8, 12), word("a", 600, 500, 94, 8, 12)], inBubble, isWord);
     expect(got.map((w) => [w.text, w.x0])).toEqual([["a", 166]]);
@@ -122,7 +122,7 @@ describe("words next to a reported word", () => {
   });
 
   it(`reads "IT" or "TI" in a box too narrow for two letters as "I"`, () => {
-    // "ABOUT A YEAR, I THINK": the box was 6 px wide and 12 tall.
+    // Narrow 6x12 box for a bold capital "I" misread as "IT" or "TI".
     expect(narrowAsI(word("IT", 87, 1348, 48, 6, 12))).toBe("I");
     expect(narrowAsI(word("TI", 87, 1348, 57, 6, 12))).toBe("I");
     expect(narrowAsI(word("IT", 87, 1348, 95, 14, 12))).toBeNull(); // a real "IT"

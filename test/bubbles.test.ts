@@ -54,7 +54,7 @@ describe("splitLinesAtGaps", () => {
     expect(splitLinesAtGaps([l]).map((s) => s.words.map((w) => w.text).join(" "))).toEqual(["QUIET DOWN,", "NOW,"]);
   });
   it("keeps a line whole when lettering on the next line runs under the gap", () => {
-    // "TRAIN IS ~yawn~ ALREADY / GONE.", the whispered word unread.
+    // A wide mid-line gap bridged by words on both the line above and the line below.
     const w = (text: string, x0: number, x1: number, y0: number) => ({ text, confidence: 90, x0, x1, y0, y1: y0 + 13 });
     const line = { words: [w("TRAIN", 86, 112, 0), w("IS", 116, 128, 0), w("ALREADY", 197, 257, 0)], x0: 86, x1: 257, y0: 0, y1: 13 };
     const below = { words: [w("GONE.", 154, 190, 17)], x0: 154, x1: 190, y0: 17, y1: 30 };

@@ -54,6 +54,7 @@ import {
   type Outcome,
 } from "./lib/hintstats";
 import { isRedWord, loadPronDict, patternLabel, type PronDict } from "./lib/phonics";
+import { suggestNames } from "./lib/names";
 
 const SERIES_1 = "var(--series-1)";
 const SERIES_2 = "var(--series-2)";
@@ -266,7 +267,11 @@ function render(progressive = false): void {
   }
   report.append(overTimeSection(stats.weeks));
   report.append(hintsSection(counted, misclicks));
-  if (!checkingMisclicks && pron) report.append(misclickSection(counted, misclicks, pron));
+  if (!checkingMisclicks && pron) {
+    report.append(misclickSection(counted, misclicks, pron));
+    const suggested = suggestedNamesSection(counted, pron);
+    if (suggested) report.append(suggested);
+  }
   report.append(sessionsSection(sessions));
   const heading = h("h2", "section-title", "Books");
   report.append(heading);
@@ -558,11 +563,15 @@ function hintsSection(evs: ReadingEvent[], misclicks: ReadonlyMap<string, unknow
     const list = h("ul", "read-aloud-list lessons");
     for (const l of repeat) {
       const li = h("li");
+      const practiceLink = h("a", "practice-link", "Practice →");
+      practiceLink.href = `./practice.html?pattern=${encodeURIComponent(l.id)}`;
+      practiceLink.setAttribute("aria-label", `Practice words with ${patternLabel(l.id)}`);
       li.append(
         h("b", undefined, patternLabel(l.id)),
         document.createTextNode(
-          `: needed the word ${n(l.needed)} of ${n(l.solved + l.needed)} times (${formatRate(l.neededShare)}), against ${formatRate(l.otherShare)} for other hinted words. In ${l.words.slice(0, 8).join(", ")}${l.words.length > 8 ? "…" : ""}.`,
+          `: needed the word ${n(l.needed)} of ${n(l.solved + l.needed)} times (${formatRate(l.neededShare)}), against ${formatRate(l.otherShare)} for other hinted words. In ${l.words.slice(0, 8).join(", ")}${l.words.length > 8 ? "…" : ""}. `,
         ),
+        practiceLink,
       );
       list.append(li);
     }
@@ -584,7 +593,7 @@ function hintsSection(evs: ReadingEvent[], misclicks: ReadonlyMap<string, unknow
   );
   const table = h("table", "device-table");
   const head = table.createTHead().insertRow();
-  for (const t of ["Pattern", "Hinted", "Solved", "Needed the word", "Solved with hints", "Week by week"]) head.append(h("th", undefined, t));
+  for (const t of ["Pattern", "Hinted", "Solved", "Needed the word", "Solved with hints", "Week by week", ""]) head.append(h("th", undefined, t));
   const body = table.createTBody();
   for (const p of stats.patterns) {
     const row = body.insertRow();
@@ -596,6 +605,10 @@ function hintsSection(evs: ReadingEvent[], misclicks: ReadonlyMap<string, unknow
     row.insertCell().textContent = n(p.needed);
     row.insertCell().textContent = formatRate(solvedShare(p));
     row.insertCell().append(sparkline(weeks, p.weeks));
+    const link = h("a", "practice-link", "Practice");
+    link.href = `./practice.html?pattern=${encodeURIComponent(p.id)}`;
+    link.setAttribute("aria-label", `Practice words with ${patternLabel(p.id)}`);
+    row.insertCell().append(link);
   }
   sec.append(table);
 
@@ -689,6 +702,39 @@ function misclickSection(evs: ReadingEvent[], misclicks: ReadonlyMap<string, unk
     d.append(h("p", "muted", split.redWords.map((w) => `${w.norm} ${count(w.taps)}×${w.misclicks ? ` (${count(w.misclicks)} misclick${w.misclicks === 1 ? "" : "s"})` : ""}`).join(", ")));
     sec.append(d);
   }
+  return sec;
+}
+
+function suggestedNamesSection(evs: ReadingEvent[], dict: PronDict): HTMLElement | null {
+  const candidates = suggestNames(evs, (w) => Boolean(dict.lookup(w)), lists, 3).slice(0, 30);
+  if (!candidates.length) return null;
+  const sec = h("section", "card suggested-names");
+  sec.append(h("h2", undefined, `Suggested character & place names (${n(candidates.length)})`));
+  sec.append(
+    h(
+      "p",
+      "chart-sub",
+      "Words not in the English dictionary that were tapped 3 or more times. Marking names keeps them out of your tap rate and Word Practice.",
+    ),
+  );
+  const ul = h("ul", "chips name-suggestions");
+  for (const c of candidates) {
+    const li = h("li");
+    const chip = h("span", "chip suggestion-chip");
+    chip.append(h("span", undefined, `${c.shown} `), h("small", undefined, `${n(c.taps)}×`));
+    const markBtn = h("button", "chip-action primary", "+ Name");
+    markBtn.type = "button";
+    markBtn.setAttribute("aria-label", `Mark ${c.shown} as a name`);
+    markBtn.addEventListener("click", () => void toggleName(c.norm, true));
+    const notBtn = h("button", "chip-action", "Not a name");
+    notBtn.type = "button";
+    notBtn.setAttribute("aria-label", `Mark ${c.shown} as not a name`);
+    notBtn.addEventListener("click", () => void toggleName(c.norm, false));
+    chip.append(markBtn, notBtn);
+    li.append(chip);
+    ul.append(li);
+  }
+  sec.append(ul);
   return sec;
 }
 

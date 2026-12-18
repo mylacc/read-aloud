@@ -10,6 +10,8 @@
  * however busy the page is; the highlight callbacks follow the same clock.
  */
 
+import { cacheAsset, readCachedAsset } from "./offline";
+
 export interface PhonogramIndex {
   version: number;
   /** "recorded" by a person, "synthetic" stand-ins, or "mixed": a person's recordings with stand-ins for the sounds they lack. */
@@ -69,7 +71,7 @@ export class PhonogramPlayer {
     readonly index: PhonogramIndex,
   ) {}
 
-  /** The best pack there is, or null when none can be fetched. */
+  /** The best pack there is (falling back to the IndexedDB offline cache), or null when none can be fetched. */
   static async load(bases: string[] = PACKS): Promise<PhonogramPlayer | null> {
     for (const base of bases) {
       try {
@@ -82,6 +84,24 @@ export class PhonogramPlayer {
       } catch {
         /* try the next pack */
       }
+    }
+    // Offline fallback: decode the pack cached in IndexedDB during the last online session.
+    try {
+      const [rawIndex, rawWav] = await Promise.all([
+        readCachedAsset<string>("phonograms.index"),
+        readCachedAsset<ArrayBuffer>("phonograms.wav"),
+      ]);
+      if (rawIndex && rawWav) {
+        const index = JSON.parse(rawIndex) as PhonogramIndex;
+        const p = new PhonogramPlayer("", index);
+        const ac = p.context();
+        if (ac) {
+          p.buffer = await ac.decodeAudioData(rawWav.slice(0));
+          return p;
+        }
+      }
+    } catch {
+      /* no cached audio */
     }
     return null;
   }
@@ -124,7 +144,10 @@ export class PhonogramPlayer {
     const stamp = Object.values(this.index.clips).reduce((n, [start, len]) => (n * 31 + start + len) % 1e9, 7);
     const r = await fetch(`${this.base}${this.index.file}?v=${stamp}`);
     if (!r.ok) return false;
-    this.buffer = await ac.decodeAudioData(await r.arrayBuffer());
+    const raw = await r.arrayBuffer();
+    void cacheAsset("phonograms.index", JSON.stringify(this.index));
+    void cacheAsset("phonograms.wav", raw.slice(0));
+    this.buffer = await ac.decodeAudioData(raw);
     return true;
   }
 

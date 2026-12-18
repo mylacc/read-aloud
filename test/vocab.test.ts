@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { PronDict } from "../src/lib/phonics";
 import {
   applyPracticeResult,
+  availablePatterns,
   enrichVocabWords,
   filterPracticeDeck,
+  formatSyllables,
   pickQuizRound,
   type RawVocabWord,
 } from "../src/lib/vocab";
@@ -11,11 +13,14 @@ import {
 const SAMPLE_DICT = new PronDict(
   [
     "cat ka1t*",
+    "cake kA1k*",
     "dragon dra1gun",
     "said se1d*",
     "night nI1t*",
     "castle ka1sul*",
     "planet pla1nit",
+    "well we1l*",
+    "known nO1n*",
   ].join("\n"),
 );
 
@@ -97,5 +102,23 @@ describe("vocab practice companion logic", () => {
     const norms = round!.choices.map((c) => c.norm);
     expect(new Set(norms).size).toBe(4);
     expect(norms).toContain("dragon");
+  });
+
+  it("respects taught patterns from HintProfile, filters by OG pattern, and formats hyphenated syllables", () => {
+    const raw = [makeRaw("cat"), makeRaw("night"), makeRaw("cake"), makeRaw("well-known")];
+    // Only cons + short a + a_e ticked: night (igh) and well-known (ow-long, silent) must not be sounded out.
+    const enriched = enrichVocabWords(raw, SAMPLE_DICT, undefined, ["cons", "a-short", "a_e"]);
+    const byNorm = new Map(enriched.map((w) => [w.norm, w]));
+
+    expect(byNorm.get("cat")!.canSoundOut).toBe(true);
+    expect(byNorm.get("cake")!.canSoundOut).toBe(true);
+    expect(byNorm.get("night")!.canSoundOut).toBe(false);
+    expect(byNorm.get("night")!.missingPatterns).toEqual(["igh"]);
+    expect(byNorm.get("night")!.hintSummary).toContain("Pattern not taught yet");
+
+    expect(filterPracticeDeck(enriched, "all", "igh").map((w) => w.norm)).toEqual(["night"]);
+    expect(filterPracticeDeck(enriched, "all", "a_e").map((w) => w.norm)).toEqual(["cake"]);
+    expect(availablePatterns(enriched).some((p) => p.id === "igh" && p.count === 1)).toBe(true);
+    expect(formatSyllables(byNorm.get("well-known")!.sounded, "well-known")).toBe("well-known");
   });
 });

@@ -199,6 +199,16 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.req("PUT", "/api/hints", bad)[0], 400)
         self.assertEqual(json.loads(self.req("GET", "/api/hints")[2]), want)
 
+    def test_pronunciations(self):
+        self.assertEqual(json.loads(self.req("GET", "/api/pronunciations")[2]), {"entries": {}, "updated": 0})
+        sent = {"entries": {"Quinoa!": "  Keen-wah ", "Siobhan": "Shih-vawn", "": "ignored", "bad": 99}, "updated": 5678}
+        want = {"entries": {"quinoa": "Keen-wah", "siobhan": "Shih-vawn"}, "updated": 5678}
+        self.assertEqual(json.loads(self.req("PUT", "/api/pronunciations", sent)[2]), want)
+        self.assertEqual(json.loads(self.req("GET", "/api/pronunciations")[2]), want)
+        for bad in ({}, {"entries": ["quinoa"]}, []):
+            self.assertEqual(self.req("PUT", "/api/pronunciations", bad)[0], 400)
+        self.assertEqual(json.loads(self.req("GET", "/api/pronunciations")[2]), want)
+
     def test_recorded_phonograms(self):
         self.assertEqual(self.req("GET", "/api/phonograms/index.json")[0], 404)
         wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\x00" * 28
@@ -463,6 +473,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(ids, {"books": "pass", "data.writable": "pass", "static": "pass"})
         self.assertEqual(self.req("POST", "/api/vocab-progress", {"word": "castle", "result": "bogus"})[0], 400)
         self.assertEqual(self.req("GET", "/api/vocab?days=abc")[0], 400)
+
+    def test_book_summary_includes_position_and_finished(self):
+        meta = {
+            "title": "Space Explorer",
+            "kind": "pages",
+            "created": 1,
+            "opened": 10,
+            "position": 64,
+            "finished": False,
+            "pages": [{"width": 10, "height": 20, "bubbles": []} for _ in range(100)],
+        }
+        self.assertEqual(self.req("PUT", "/api/books/book99", meta)[0], 200)
+        books = json.loads(self.req("GET", "/api/books")[2])
+        self.assertEqual(books[0]["position"], 64)
+        self.assertEqual(books[0]["finished"], False)
+        meta["position"] = 99
+        meta["finished"] = True
+        self.assertEqual(self.req("PUT", "/api/books/book99", meta)[0], 200)
+        books2 = json.loads(self.req("GET", "/api/books")[2])
+        self.assertEqual(books2[0]["position"], 99)
+        self.assertEqual(books2[0]["finished"], True)
 
 
 if __name__ == "__main__":

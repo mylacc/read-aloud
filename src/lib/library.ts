@@ -7,6 +7,19 @@ import { positionAfterRemoval, type PageRemoval } from "./removepage";
 import { mergeReread, type PageRead } from "./reread";
 import { loadCommonWords, loadDictionary } from "./dictionary";
 import { applyBookGlossary } from "./glossary";
+import {
+  acquireWakeLock,
+  clearPendingProgress,
+  friendlyOfflineError,
+  offlineDelete,
+  offlineGet,
+  offlineList,
+  offlinePut,
+  readPendingProgress,
+  saveOfflineProgress,
+  waitForWakeOrOnline,
+  warmOfflineShell,
+} from "./offline";
 
 export interface BookPage {
   /** The page image. Books loaded from the book server have `src` instead until the image is needed. */
@@ -58,6 +71,8 @@ export interface Book {
   arrowsOnly?: boolean;
   /** Grown-ups: taps in this book give sound-it-out hints before the word (see lib/hintladder.ts). */
   hints?: boolean;
+  /** Optional explicit shelf override: true = tucked in Finished books, false = kept on active shelf even at the end. */
+  finished?: boolean;
   /** When "Re-read pages" last finished for this book (ms), so grown-ups can see it's done. */
   rereadAt?: number;
   /** Pages already checked in an unfinished "Re-read pages" run, so the next run can resume there. */
@@ -65,7 +80,7 @@ export interface Book {
 }
 
 /** Per-book reader options a grown-up sets; saved with the book so they follow it to every device. */
-export type BookOptions = Partial<Pick<Book, "arrowsOnly" | "hints">>;
+export type BookOptions = Partial<Pick<Book, "arrowsOnly" | "hints" | "finished">>;
 
 export interface NarratorJobStatus {
   state: string;
@@ -74,7 +89,8 @@ export interface NarratorJobStatus {
   reason?: string;
 }
 
-export type BookSummary = Pick<Book, "id" | "title" | "kind" | "created" | "opened" | "comic" | "snapped" | "rereadAt" | "rereadProgress"> & {
+export type BookSummary = Pick<Book, "id" | "title" | "kind" | "created" | "opened" | "comic" | "snapped" | "rereadAt" | "rereadProgress" | "finished"> & {
+  position?: number;
   size: number;
   where: "server" | "device";
   /** server books: URL of the first page image. */
@@ -83,6 +99,12 @@ export type BookSummary = Pick<Book, "id" | "title" | "kind" | "created" | "open
   narrator?: boolean;
   /** server books: an audiobook being turned into narrator clips on the processing machine. */
   narratorJob?: NarratorJobStatus;
+  /** True when a complete offline copy is saved in this browser's IndexedDB. */
+  offline?: boolean;
+  /** Approximate size of the offline copy in bytes. */
+  offlineBytes?: number;
+  /** Present when an offline download paused mid-way and can be resumed. */
+  offlinePartial?: { done: number; total: number };
 };
 
 // ---------- Book server ----------
@@ -295,7 +317,7 @@ async function serverSaveOptions(b: Book, options: BookOptions): Promise<void> {
 
 // ---------- device (IndexedDB) ----------
 
-const DB = "ebooks-library";
+const DB = "read-aloud-library";
 const STORE = "books";
 
 function open(): Promise<IDBDatabase> {
@@ -344,11 +366,37 @@ export async function saveBook(b: Book, onProgress?: SaveProgress): Promise<stri
   return b.id;
 }
 
+export interface BookProgress {
+  pct: number;
+  label: string;
+  finished: boolean;
+}
+
+/** Reading progress and whether a book belongs on the Finished shelf. */
+export function bookProgress(b: Pick<BookSummary, "kind" | "size" | "position" | "finished">): BookProgress {
+  if (b.kind === "pages") {
+    if (b.size <= 0) return { pct: b.finished ? 100 : 0, label: b.finished ? "Finished" : "", finished: Boolean(b.finished) };
+    const pos = Math.max(0, Math.min(b.size - 1, Math.round(b.position ?? 0)));
+    const finished = b.finished === true || (b.finished !== false && b.size >= 5 && pos >= b.size - 2);
+    const pct = finished ? 100 : pos === 0 ? 0 : Math.min(99, Math.round(((pos + 1) / b.size) * 100));
+    const label = finished ? "Finished" : pos > 0 ? `Page ${pos + 1} of ${b.size} · ${pct}%` : "";
+    return { pct, label, finished };
+  }
+  const frac = Math.max(0, Math.min(1, b.position ?? 0));
+  const finished = b.finished === true || (b.finished !== false && frac >= 0.96);
+  const pct = finished ? 100 : Math.round(frac * 100);
+  const label = finished ? "Finished" : pct > 0 ? `${pct}% read` : "";
+  return { pct, label, finished };
+}
+
 /** Change per-book options (also in demo mode: they are a grown-up's choice, not reading). */
-export async function saveBookOptions(b: Book, options: BookOptions): Promise<void> {
+export async function saveBookOptions(b: Pick<Book, "id" | "where"> & Partial<Book>, options: BookOptions): Promise<void> {
   Object.assign(b, options);
-  if (b.where === "server") await serverSaveOptions(b, options);
-  else await devicePut(b);
+  if (b.where === "server") await serverSaveOptions(b as Book, options);
+  else {
+    const full = await deviceGet(b.id);
+    if (full) await devicePut({ ...full, ...options });
+  }
 }
 
 /**
@@ -371,18 +419,49 @@ export async function renameBook(b: Pick<BookSummary, "id" | "where">, title: st
   }
 }
 
-/** Cheap save of reading position. */
+/** Cheap save of reading position. Falls back to offline queue when the book server is unreachable. */
 export async function saveProgress(b: Book): Promise<void> {
   if (isDemo()) return;
   rememberPlace(b);
   if (b.where === "server") {
-    await api(`/api/books/${b.id}/progress`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ position: b.position, opened: b.opened }),
-    });
+    try {
+      await api(`/api/books/${b.id}/progress`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ position: b.position, opened: b.opened }),
+      });
+      clearPendingProgress(b.id);
+      // Keep the local offline copy's place up to date too if this book is saved offline.
+      const cached = await offlineGet(b.id);
+      if (cached) {
+        cached.book = { ...cached.book, position: b.position, opened: b.opened };
+        void offlinePut(cached).catch(() => {});
+      }
+    } catch {
+      await saveOfflineProgress(b.id, b.position, b.opened);
+    }
   } else {
     await devicePut(b);
+  }
+}
+
+/** Send any reading positions saved while offline back to the book server. */
+export async function flushOfflineProgress(): Promise<void> {
+  const pending = readPendingProgress();
+  const entries = Object.entries(pending);
+  if (!entries.length) return;
+  if (!(await serverAvailable())) return;
+  for (const [id, p] of entries) {
+    try {
+      await api(`/api/books/${encodeURIComponent(id)}/progress`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ position: p.position, opened: p.opened }),
+      });
+      clearPendingProgress(id);
+    } catch {
+      /* will retry next time online */
+    }
   }
 }
 
@@ -392,16 +471,44 @@ export async function getBook(id: string): Promise<Book | undefined> {
     rememberPlace(local);
     return { ...local, where: "device" };
   }
-  if (!(await serverAvailable())) return undefined;
+  const [srvUp, cached] = await Promise.all([serverAvailable(), offlineGet(id)]);
+  const usableOffline = cached && cached.complete !== false ? cached : undefined;
+  if (!srvUp) {
+    if (!usableOffline) return undefined;
+    const offlineBook: Book = { ...usableOffline.book, where: "server" };
+    rememberPlace(offlineBook);
+    return offlineBook;
+  }
   let book: Book;
   try {
     book = { ...(await fetchMeta(id)), where: "server" };
   } catch {
+    if (usableOffline) {
+      const offlineBook: Book = { ...usableOffline.book, where: "server" };
+      rememberPlace(offlineBook);
+      return offlineBook;
+    }
     return undefined;
+  }
+  // If we have newer offline reading progress queued, keep it and sync it back.
+  const queued = readPendingProgress()[id];
+  if (queued && queued.opened > (book.opened ?? 0)) {
+    book.position = queued.position;
+    book.opened = queued.opened;
+    void saveProgress(book).catch(() => {});
   }
   // Page images are cached for good; after a page is deleted the same URL can hold a different page.
   book.pages?.forEach((p, i) => (p.src = `/api/books/${book.id}/pages/${slotOf(p, i)}${book.pageRev ? `?v=${book.pageRev}` : ""}`));
   book.figures?.forEach((f, i) => (f.src = figureSrc(book, i)));
+  // Reuse locally saved offline image Blobs when up to date so page turns are instant even on flaky Wi-Fi.
+  if (cached && cached.version === (book.version ?? 0) && cached.pageRev === (book.pageRev ?? 0)) {
+    book.pages?.forEach((p, i) => {
+      if (cached.book.pages?.[i]?.image) p.image = cached.book.pages[i].image;
+    });
+    book.figures?.forEach((f, i) => {
+      if (cached.book.figures?.[i]?.image) f.image = cached.book.figures[i].image;
+    });
+  }
   book.base = fingerprint(book);
   rememberPlace(book);
   // Word fixes made on this device that the book server never confirmed: show them, and send them again.
@@ -417,6 +524,141 @@ export async function getBook(id: string): Promise<Book | undefined> {
     clearPending(id);
   }
   return book;
+}
+
+/**
+ * Download a complete server book (metadata + every page/figure image Blob) into this
+ * device's IndexedDB so it can be read offline on trips, car rides, or flights.
+ *
+ * Keeps the screen awake via Wake Lock, automatically waits and retries if the device
+ * sleeps briefly, and checkpoints downloaded pages every 15 items (and on any error)
+ * so an interrupted download resumes right where it left off.
+ */
+export async function saveBookOffline(id: string, onProgress?: SaveProgress): Promise<{ bytes: number }> {
+  const releaseWake = await acquireWakeLock();
+  try {
+    const book = await getBook(id);
+    if (!book) throw new Error("Book could not be loaded from the server.");
+    warmOfflineShell();
+    const version = book.version ?? 0;
+    const pageRev = book.pageRev ?? 0;
+    const existing = await offlineGet(id);
+    const resume = existing && existing.version === version && existing.pageRev === pageRev ? existing : undefined;
+
+    const pages = book.pages ?? [];
+    const figures = book.figures ?? [];
+    const total = pages.length + figures.length;
+    const baseBytes = JSON.stringify({ ...book, pages: undefined, figures: undefined }).length;
+
+    const savedPages: BookPage[] | undefined = book.pages
+      ? pages.map((p, i) => {
+          const prevImg = p.image ?? resume?.book.pages?.[i]?.image;
+          return prevImg ? { ...p, image: prevImg } : { ...p };
+        })
+      : undefined;
+    const savedFigures: BookFigure[] | undefined = book.figures
+      ? figures.map((f, i) => {
+          const prevImg = f.image ?? resume?.book.figures?.[i]?.image;
+          return prevImg ? { ...f, image: prevImg } : { ...f };
+        })
+      : undefined;
+
+    const countDone = () =>
+      (savedPages?.filter((p) => Boolean(p.image)).length ?? 0) + (savedFigures?.filter((f) => Boolean(f.image)).length ?? 0);
+    const countBytes = () =>
+      baseBytes +
+      (savedPages?.reduce((s, p) => s + (p.image?.size ?? 0), 0) ?? 0) +
+      (savedFigures?.reduce((s, f) => s + (f.image?.size ?? 0), 0) ?? 0);
+
+    let done = countDone();
+    onProgress?.(done, total);
+
+    const checkpoint = async (complete: boolean) => {
+      const curDone = countDone();
+      if (!complete && curDone === 0) return;
+      await offlinePut({
+        id: book.id,
+        book: { ...book, pages: savedPages, figures: savedFigures },
+        savedAt: Date.now(),
+        version,
+        pageRev,
+        bytes: countBytes(),
+        complete,
+        done: curDone,
+        total,
+      });
+    };
+
+    const fetchWithWakeRetry = async <T>(run: () => Promise<T>): Promise<T> => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await run();
+        } catch (err) {
+          if (attempt >= 2) throw err;
+          // If the device screen went to sleep or Wi-Fi blipped, wait for it to wake back up.
+          const woke = await waitForWakeOrOnline(60000);
+          if (!woke) await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+        }
+      }
+      throw new Error("Download failed");
+    };
+
+    let sinceCheckpoint = 0;
+    try {
+      if (savedPages) {
+        const todo = savedPages.map((p, i) => ({ p, i })).filter(({ p }) => !p.image);
+        let next = 0;
+        const worker = async () => {
+          while (next < todo.length) {
+            const { p, i } = todo[next++];
+            const blob = await fetchWithWakeRetry(() => pageBlob(p));
+            savedPages[i] = { ...p, image: blob };
+            done++;
+            sinceCheckpoint++;
+            onProgress?.(done, total);
+            if (sinceCheckpoint >= 15) {
+              sinceCheckpoint = 0;
+              await checkpoint(false);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, todo.length) }, worker));
+      }
+
+      if (savedFigures) {
+        const todo = savedFigures.map((f, i) => ({ f, i })).filter(({ f }) => !f.image);
+        let next = 0;
+        const worker = async () => {
+          while (next < todo.length) {
+            const { f, i } = todo[next++];
+            const blob = await fetchWithWakeRetry(() => figureBlob(f));
+            savedFigures[i] = { ...f, image: blob };
+            done++;
+            sinceCheckpoint++;
+            onProgress?.(done, total);
+            if (sinceCheckpoint >= 15) {
+              sinceCheckpoint = 0;
+              await checkpoint(false);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(3, todo.length) }, worker));
+      }
+
+      await checkpoint(true);
+      return { bytes: countBytes() };
+    } catch (err) {
+      await checkpoint(false).catch(() => {});
+      throw new Error(friendlyOfflineError(err, countDone(), total));
+    }
+  } finally {
+    releaseWake();
+  }
+}
+
+/** Delete only the local offline copy on this device (leaves the server book untouched). */
+export async function removeBookOffline(id: string): Promise<void> {
+  await offlineDelete(id);
 }
 
 /**
@@ -685,13 +927,22 @@ export async function removePage(b: Book, index: number): Promise<void> {
 export async function deleteBook(b: Pick<Book, "id" | "where">): Promise<void> {
   if (b.where === "server") await api(`/api/books/${b.id}`, { method: "DELETE" });
   else await deviceDelete(b.id);
+  clearPendingProgress(b.id);
+  await offlineDelete(b.id).catch(() => {});
 }
 
 export async function listBooks(): Promise<BookSummary[]> {
-  const [device, srv] = await Promise.all([
+  const [device, srvUp, offlineRecords] = await Promise.all([
     tx<Book[]>("readonly", (s) => s.getAll()).catch(() => [] as Book[]),
-    serverAvailable().then((ok) => (ok ? api<Omit<BookSummary, "where">[]>("/api/books") : [])),
+    serverAvailable(),
+    offlineList(),
   ]);
+  const offlineById = new Map(offlineRecords.map((r) => [r.id, r]));
+  let srv: Omit<BookSummary, "where">[] = [];
+  if (srvUp) {
+    void flushOfflineProgress();
+    srv = await api<Omit<BookSummary, "where">[]>("/api/books").catch(() => []);
+  }
   const fromDevice: BookSummary[] = device.map((b) => ({
     id: b.id,
     title: b.title,
@@ -702,10 +953,46 @@ export async function listBooks(): Promise<BookSummary[]> {
     snapped: b.snapped,
     rereadAt: b.rereadAt,
     rereadProgress: b.rereadProgress,
+    position: b.position,
+    finished: b.finished,
     size: b.kind === "text" ? (b.text?.length ?? 0) : (b.pages?.length ?? 0),
     where: "device",
   }));
-  return [...fromDevice, ...srv.map((s) => ({ ...s, where: "server" as const }))].sort((a, b) => b.opened - a.opened);
+  const seen = new Set(fromDevice.map((b) => b.id));
+  const fromServer: BookSummary[] = srv.map((s) => {
+    seen.add(s.id);
+    const off = offlineById.get(s.id);
+    const isComplete = Boolean(off && off.complete !== false);
+    const partial = off && off.complete === false ? { done: off.done ?? 0, total: off.total ?? s.size } : undefined;
+    return {
+      ...s,
+      where: "server" as const,
+      offline: isComplete,
+      offlineBytes: isComplete ? off?.bytes : undefined,
+      offlinePartial: partial,
+    };
+  });
+  // Offline (server unreachable) or cached books not currently listed by server: surface complete offline copies.
+  const fromOffline: BookSummary[] = offlineRecords
+    .filter((r) => !seen.has(r.id) && r.complete !== false)
+    .map((r) => ({
+      id: r.book.id,
+      title: r.book.title,
+      kind: r.book.kind,
+      created: r.book.created,
+      opened: r.book.opened,
+      comic: r.book.comic,
+      snapped: r.book.snapped,
+      rereadAt: r.book.rereadAt,
+      rereadProgress: r.book.rereadProgress,
+      position: r.book.position,
+      finished: r.book.finished,
+      size: r.book.kind === "text" ? (r.book.text?.length ?? 0) : (r.book.pages?.length ?? 0),
+      where: "server",
+      offline: true,
+      offlineBytes: r.bytes,
+    }));
+  return [...fromDevice, ...fromServer, ...fromOffline].sort((a, b) => b.opened - a.opened);
 }
 
 /** URL of a server text book's picture. The version keeps a device from showing a cached older picture. */
@@ -756,7 +1043,7 @@ export async function moveToServer(id: string): Promise<void> {
 // ---------- export / import (move a book to another device) ----------
 
 interface ExportedBook extends Omit<Book, "pages" | "figures" | "where"> {
-  format: "ebooks-book";
+  format: "read-aloud-book";
   version: 1;
   pages?: (Omit<BookPage, "image" | "src"> & { image: string })[];
   figures?: (Omit<BookFigure, "image" | "src"> & { image: string })[];
@@ -775,7 +1062,7 @@ export async function exportBook(b: Book): Promise<Blob> {
   const { where: _w, base: _b, pages, figures, ...rest } = b;
   const out: ExportedBook = {
     ...rest,
-    format: "ebooks-book",
+    format: "read-aloud-book",
     version: 1,
     pages: pages
       ? await Promise.all(
@@ -791,7 +1078,7 @@ export async function exportBook(b: Book): Promise<Blob> {
 
 export async function importBook(file: Blob): Promise<Book> {
   const data = JSON.parse(await file.text()) as ExportedBook;
-  if (data.format !== "ebooks-book") throw new Error("Not a book file exported from this reader.");
+  if (data.format !== "read-aloud-book") throw new Error("Not a book file exported from this reader.");
   // base: an older export carried the server state it was loaded from, which a new book must not check against.
   const { format: _f, version: _v, pages, figures, base: _b, ...rest } = data;
   const book: Book = {

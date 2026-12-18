@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FREE_TRIES, loadPin, makePin, pinMatches, pinProblem, savePin, sha256, tryPin, tryWait, WAIT_MS, type PinRecord } from "../src/lib/grownuppin";
 
-const KEY = "ebooks.grownupPin";
+const KEY = "read-aloud.grownupPin";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 /** A book server that keeps a PIN (or `undefined`: one too old to, answering 404). */

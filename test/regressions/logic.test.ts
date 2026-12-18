@@ -8,10 +8,11 @@ import { makeIsWord, restoreApostrophe } from "../../src/lib/dictionary";
 import { renameBook, rereadBook, type Book, type BookSummary } from "../../src/lib/library";
 import { rereadWhen } from "../../src/lib/when";
 import { mergeReread } from "../../src/lib/reread";
+import { applyBookGlossary } from "../../src/lib/glossary";
 import { grownupGate, grownupLabel, grownupPress, HOLD_MS, lockGrownups } from "../../src/grownuppin";
 import { makePin } from "../../src/lib/grownuppin";
 import { emptyOverrides, wordClip, type NarratorIndex } from "../../src/lib/narrator";
-import { speakable, tappedPart } from "../../src/lib/speech";
+import { onVoiceTrouble, speak, speakable, stopSpeaking, tappedPart, VOICE_START_MS } from "../../src/lib/speech";
 import { mergeReads } from "../../src/lib/ocr";
 import { initNarratorDialog, openNarratorDialog } from "../../src/narratoradd";
 import { readFileSync } from "node:fs";
@@ -87,8 +88,8 @@ describe("fixed bug reports (app logic)", () => {
     expect(merged).toEqual(["Yes.", "Owen", "was", "the", "one"]);
   });
 
-  it(`"BRRGRIN": re-reading takes the mended Stylized word over the saved misread, however unsure`, () => {
-    // A page as saved: Stylized's A read as R. Today's read mends them ("BARGAIN", "ASHES"), but
+  it(`"BRRGRIN": re-reading takes the mended stylized A-as-R word over the saved misread, however unsure`, () => {
+    // A page as saved: stylized A read as R. Today's read mends them ("BARGAIN", "ASHES"), but
     // less surely than the saved misreads were read, and the saved ones stayed.
     const w = (text: string, confidence: number, x0: number, x1: number, y0: number): WordBox => ({ text, confidence, x0, x1, y0, y1: y0 + 11 });
     const bubble = (...words: WordBox[]): Bubble => ({ ...unionBox(words), words });
@@ -113,15 +114,15 @@ describe("fixed bug reports (app logic)", () => {
   });
 
   it(`"yarm": re-reading drops a saved small-letter non-word from a page lettered in capitals`, () => {
-    // A page as saved: the whispered "~yawn~" between IS and ALREADY read "=yarm—" (45).
+    // A page as saved: a whispered sound between IS and ALREADY read "=yarm—" (45).
     // Today's read has nothing there, and a four-letter "word" the new read has nothing for was kept.
     const w = (text: string, confidence: number, x0: number, x1: number, y0 = 846): WordBox => ({ text, confidence, x0, x1, y0, y1: y0 + 12 });
     const bubble = (...words: WordBox[]): Bubble => ({ ...unionBox(words), words });
-    const isWord = makeIsWord(new Set("this annie bell girl is already dead".split(" ")));
-    const saved = [bubble(w("THIS", 90, 150, 180, 830), w("ANNIE", 96, 186, 225, 830), w("BELL", 96, 231, 262, 830), w("GIRL", 93, 86, 112), w("IS", 88, 116, 128), w("=yarm—", 45, 135, 192), w("ALREADY", 95, 197, 257)), bubble(w("DEAD.", 94, 154, 190, 862))];
-    const fresh = [bubble(w("THIS", 90, 150, 180, 830), w("ANNIE", 96, 186, 225, 830), w("BELL", 96, 231, 262, 830), w("GIRL", 93, 86, 112), w("IS", 88, 116, 128), w("ALREADY", 95, 197, 257), w("DEAD.", 94, 154, 190, 862))];
+    const isWord = makeIsWord(new Set("this early morning bus is already gone".split(" ")));
+    const saved = [bubble(w("THIS", 90, 150, 180, 830), w("EARLY", 96, 186, 225, 830), w("MORNING", 96, 231, 262, 830), w("BUS", 93, 86, 112), w("IS", 88, 116, 128), w("=yarm—", 45, 135, 192), w("ALREADY", 95, 197, 257)), bubble(w("GONE.", 94, 154, 190, 862))];
+    const fresh = [bubble(w("THIS", 90, 150, 180, 830), w("EARLY", 96, 186, 225, 830), w("MORNING", 96, 231, 262, 830), w("BUS", 93, 86, 112), w("IS", 88, 116, 128), w("ALREADY", 95, 197, 257), w("GONE.", 94, 154, 190, 862))];
     const merged = mergeReread(saved, fresh, isWord).bubbles.flatMap((b) => b.words.map((x) => x.text));
-    expect(merged).toEqual(["THIS", "ANNIE", "BELL", "GIRL", "IS", "ALREADY", "DEAD."]);
+    expect(merged).toEqual(["THIS", "EARLY", "MORNING", "BUS", "IS", "ALREADY", "GONE."]);
     // On a page lettered in small letters, a saved non-word the new read missed still stays ("mueh" → "much").
     const lower = makeIsWord(new Set(["much", "too", "and", "the", "rest", "of", "it", "was", "fine"]));
     const prose = (t: string, x0: number) => w(t, 70, x0, x0 + 40, 0);
@@ -186,21 +187,21 @@ describe("fixed bug reports (app logic)", () => {
     expect(wordClip(index, "iii", ov)).toBeNull();
   });
 
-  it(`"Pont Alexandre III": Roman numeral III is spoken as "three", not "Iii"`, () => {
+  it(`"King Henry III": Roman numeral III is spoken as "three", not "Iii"`, () => {
     expect(speakable("III")).toBe("three");
-    expect(speakable("Pont Alexandre III is a famous bridge")).toBe("Pont Alexandre three is a famous bridge");
+    expect(speakable("King Henry III crossed the river")).toBe("King Henry three crossed the river");
   });
 
   it(`"A-ARE": a stuttered word is said as the word, by the computer voice and by the narrator`, () => {
-    // "A-ARE WE VERY H-HIGH?": the computer voice said the letter A and then "are".
+    // Stuttered leading letters should speak as the word itself, not spell the letter first.
     expect(speakable("A-ARE")).toBe("Are");
-    expect(speakable("H-HIGH?")).toBe("High?");
+    expect(speakable("H-HOW?")).toBe("How?");
     expect(speakable("W-W-WHAT")).toBe("What");
-    expect(speakable("A-ARE WE VERY H-HIGH?")).toBe("Are we very high?"); // press and hold reads the sentence
+    expect(speakable("A-ARE WE READY?")).toBe("Are we ready?"); // press and hold reads the sentence
     expect(speakable("Th-the")).toBe("the");
     // Not stutters: other hyphenated words, a doubled word, a real prefix, a letter and its word.
     expect(speakable("HALF-BACK!")).toBe("Half-back!");
-    expect(speakable("fire-resistant")).toBe("fire-resistant");
+    expect(speakable("well-known")).toBe("well-known");
     expect(speakable("NO-NO")).toBe("No-no");
     expect(speakable("RE-READ")).toBe("Re-read");
     expect(speakable("D-DAY")).toBe("D-day");
@@ -285,8 +286,8 @@ describe("fixed bug reports (app logic)", () => {
       const brightLineFresh = [bubble("WALKING@80[40,786,160,801]", "WITH@89[129,802,166,817]", "BRIGHT@71[171,802,213,818]", "LANTERN@90[60,818,100,830]", "TONIGHT@90[105,818,160,830]")];
       expect(text(mergeReread(brightLine, brightLineFresh, isWord, common).bubbles)).toEqual(["WALKING WITH A BRIGHT LANTERN TONIGHT"]);
       // Nor is a word glued to a saved box over several lines a piece of it (tallName).
-      const tallName = [bubble("HENDRIK@96[350,51,362,82]", "FATHER.@95[298,70,350,80]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
-      const tallNameFresh = [bubble("HENDRIK@96[300,51,362,82]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
+      const tallName = [bubble("CAPTAIN@96[350,51,362,82]", "FATHER.@95[298,70,350,80]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
+      const tallNameFresh = [bubble("CAPTAIN@96[300,51,362,82]", "WAS@96[373,56,404,67]", "THOUGHT@95[373,69,442,80]", "ABANDONED@96[275,83,368,94]")];
       expect(text(mergeReread(tallName, tallNameFresh, isWord, common).bubbles)[0]).toContain("FATHER.");
     });
 
@@ -315,10 +316,47 @@ describe("fixed bug reports (app logic)", () => {
       expect(text(mergeReread(saved, fresh, isWord, common).bubbles)).toEqual(["IN N.Y.--GAVIN'S FERRY.", "CREATE A NEW PATH"]);
     });
 
+    it("drops saved bubble-tail scraps, lone unsure art words, and lowercase noise while keeping real lettering and sounds", () => {
+      const known = makeIsWord(new Set([...common, "a", "how", "do", "you", "plan", "get", "north", "reach", "harbor", "in", "just", "four", "days", "your", "route", "will", "take", "close", "portland", "can", "find", "clara", "there", "she", "thee", "heal", "fine", "groan", "urge"]));
+      const topTail = (a: string[]) => bubble(...a, "HOW@96[114,335,147,346]", "DO@93[152,335,173,346]", "YOU@96[90,349,119,359]", "PLAN@96[125,349,173,359]", "TO@96[179,349,197,359]", "REACH@94[73,362,121,373]", "HARBOR@96[127,362,180,373]", "IN@96[194,376,206,386]", "JUST@95[105,389,139,400]", "FOUR@96[145,389,182,400]", "DAYS?@95[121,403,166,413]");
+      const endTail = (a: string[]) => bubble("YOUR@96[103,1239,141,1249]", "ROUTE@95[72,1252,137,1263]", "WILL@92[143,1252,171,1262]", "TAKE@96[52,1266,84,1276]", "YOU@96[90,1266,119,1276]", "CLOSE@95[125,1266,168,1276]", "TO@95[174,1266,192,1276]", "PORTLAND.@93[51,1279,122,1290]", "YOU@96[128,1279,157,1290]", "CAN@96[163,1279,191,1290]", "FIND@92[60,1293,89,1303]", "CLARA@92[95,1293,135,1303]", "THERE.@96[140,1293,184,1303]", ...a);
+      const fresh = [topTail([]), endTail([]), bubble("FINE.@96[563,1062,601,1073]")];
+      const lone = [bubble("SHE@71[304,377,326,386]"), bubble("OF@64[401,1222,409,1230]"), bubble("THEE@61[50,1100,87,1123]"), bubble("A@76[584,90,592,98]", "FELS@61[579,99,609,110]")];
+      const saved = [topTail(["A@96[167,311,176,325]"]), endTail(["A@76[196,1295,211,1312]"]), bubble("heal@42[557,1049,610,1060]", "FINE.@96[563,1062,601,1073]"), ...lone];
+      expect(text(mergeReread(saved, fresh, known, common).bubbles)).toEqual(text(fresh));
+      // A real "A" of lettering height, sure words, exclamations, marked sounds, and sentence-ending words stay.
+      const keepers = [topTail(["A@96[167,322,176,332]"]), endTail([]), bubble("FINE.@96[563,1062,601,1073]"), bubble("SHE@90[304,377,326,386]"), bubble("OF!@64[401,1222,413,1230]"), bubble("HEAL@42[557,1049,610,1060]"), bubble("—QOOF@27[50,1100,87,1111]"), bubble("—groan—@30[584,90,640,103]", "DO@92[650,90,670,103]"), bubble("URGE.@35[300,1500,345,1515]")];
+      expect(text(mergeReread(keepers, fresh, known, common).bubbles).sort()).toEqual(text(keepers).sort());
+    });
+
+    it("keeps a sure whole proper name over an older split into a rare dictionary word", () => {
+      const known = makeIsWord(new Set([...common, "and", "i'm", "stone", "vale", "captain", "is", "he"]));
+      const line = (...ws: string[]) => [bubble("AND@95[526,1218,555,1229]", "I'M@96[561,1218,584,1229]", "CLARA@92[476,1232,521,1242]", "MARIA@93[526,1232,563,1242]", "BROOKS-@91[569,1232,634,1242]", ...ws, "CAPTAIN@92[529,1245,606,1256]")];
+      const saved = line("STONE@92[451,1245,473,1256]", "VALE,@92[480,1245,524,1256]");
+      expect(text(mergeReread(saved, line("STONEVALE,@100[449,1244,524,1257]"), known, common).bubbles)).toEqual(["AND I'M CLARA MARIA BROOKS- STONEVALE, CAPTAIN"]);
+      // An unsure new word still gives way to the saved words, and a sure one over everyday words too.
+      expect(text(mergeReread(saved, line("STONEVALE,@70[449,1244,524,1257]"), known, common).bubbles)).toEqual(["AND I'M CLARA MARIA BROOKS- STONE VALE, CAPTAIN"]);
+      const isThe = [bubble("IS@90[100,10,112,20]", "THE?@90[116,10,140,20]")];
+      expect(text(mergeReread(isThe, [bubble("ISTHE?@96[100,10,140,20]")], known, common).bubbles)).toEqual(["IS THE?"]);
+    });
+
+    it("restores a recurring book name whose slanted last letter read as a period", () => {
+      const box = (text: string, x0: number, confidence = 92): WordBox => ({ text, confidence, x0, y0: 10, x1: x0 + text.length * 10, y1: 30 });
+      const page = (...words: WordBox[]) => ({ bubbles: [{ ...unionBox(words), words }] });
+      const pages = [page(box("VALENTINS", 10), box("GLOVER", 120)), page(box("VALENTINS...?", 10), box("GLOVER", 120)), page(box("VALENTINS!", 10), box("GLOVER", 120)), page(box("VALENTIN.", 10, 85), box("IS", 110), box("WAITING", 140))];
+      const commonWords = new Set(["is", "the"]);
+      applyBookGlossary(pages, makeIsWord(new Set(["is", "the", "waiting", "glove"])), commonWords);
+      expect(pages[3].bubbles[0].words.map((x) => x.text)).toEqual(["VALENTINS", "IS", "WAITING"]);
+      // A real dictionary word one letter short of a name stays untouched.
+      const keepDict = [...pages.slice(0, 3), page(box("GLOVEY", 10, 85), box("GLOVE", 80, 85))];
+      applyBookGlossary(keepDict, makeIsWord(new Set(["is", "the", "glove", "glovey"])), commonWords);
+      expect(keepDict[3].bubbles[0].words.map((x) => x.text)).toEqual(["GLOVEY", "GLOVE"]);
+    });
+
   });
 
   it("Re-read pages: a request the network drops is tried again, and the book records when it was re-read", async () => {
-    // A book of over 1,500 pages stopped an hour in on one "Failed to fetch" and saved nothing.
+    // A long book re-read must survive transient "Failed to fetch" errors instead of discarding progress.
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const pages = [0, 1, 2].map((i) => ({ src: `/api/books/b2/pages/${i + 1}`, width: 10, height: 10, bubbles: [] as Bubble[] }));
     const onServer = { id: "b2", title: "Part 2", kind: "pages", version: 3, pageRev: 1, pages: pages.map(({ width, height }) => ({ width, height, bubbles: [] })) };
@@ -548,5 +586,98 @@ describe("fixed bug reports (app logic)", () => {
     expect(status.textContent).toMatch(/^Upload stopped/);
     expect(start.disabled).toBe(false);
     expect(start.textContent).toBe("Upload and start");
+  });
+});
+
+/**
+ * Stand-in for browser speech synthesis: `modes` controls what happens to each utterance.
+ * "quiet" simulates a stuck browser synthesizer that accepts utterances without firing events.
+ */
+function fakeSpeech(modes: ("talk" | "quiet" | "fail")[]) {
+  const said: { text: string; voice: string | null }[] = [];
+  let paused = true;
+  const synth = {
+    resumed: 0,
+    cancelled: 0,
+    getVoices: () => [{ voiceURI: "English United States", name: "English United States", lang: "en-US", localService: true, default: false }],
+    cancel() {
+      this.cancelled++;
+    },
+    resume() {
+      this.resumed++;
+      paused = false;
+    },
+    speak(u: { text: string; voice: { name: string } | null; onstart?: () => void; onend?: () => void; onerror?: (e: { error: string }) => void }) {
+      said.push({ text: u.text, voice: u.voice?.name ?? null });
+      const mode = modes.shift() ?? "talk";
+      if (mode === "talk" && !paused)
+        setTimeout(() => {
+          u.onstart?.();
+          setTimeout(() => u.onend?.(), 300);
+        }, 50);
+      if (mode === "fail") setTimeout(() => u.onerror?.({ error: "synthesis-failed" }), 50);
+    },
+    addEventListener() {},
+  };
+  class Utterance {
+    voice: unknown = null;
+    lang = "";
+    rate = 1;
+    constructor(public text: string) {}
+  }
+  vi.stubGlobal("speechSynthesis", synth);
+  vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+  return { synth, said };
+}
+
+describe("computer voice recovery", () => {
+  afterEach(() => {
+    stopSpeaking();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const settings = { voiceURI: "English United States", rate: 1.2 };
+  const trouble: string[] = [];
+  onVoiceTrouble((why) => trouble.push(why));
+
+  it("retries an utterance that never starts using the browser default voice", () => {
+    vi.useFakeTimers();
+    trouble.length = 0;
+    const { synth, said } = fakeSpeech(["quiet", "talk"]);
+    let ended = 0;
+    speak("HARBOR", settings, { onEnd: () => ended++ });
+    expect(said).toEqual([{ text: "Harbor", voice: "English United States" }]);
+    expect(synth.resumed).toBeGreaterThan(0);
+    vi.advanceTimersByTime(VOICE_START_MS + 10);
+    expect(said[1]).toEqual({ text: "Harbor", voice: null });
+    vi.advanceTimersByTime(1000);
+    expect(ended).toBe(1);
+    expect(trouble).toEqual([]);
+  });
+
+  it("notifies listeners and ends the turn when both tries fail or stay quiet", () => {
+    vi.useFakeTimers();
+    trouble.length = 0;
+    const { said } = fakeSpeech(["fail", "quiet"]);
+    let ended = 0;
+    speak("The train pulled into the station.", settings, { onEnd: () => ended++ });
+    vi.advanceTimersByTime(100);
+    expect(said).toHaveLength(2);
+    vi.advanceTimersByTime(VOICE_START_MS + 10);
+    expect(said).toHaveLength(2);
+    expect(ended).toBe(1);
+    expect(trouble).toHaveLength(1);
+  });
+
+  it("says each word once normally and does not retry a word interrupted by the next tap", () => {
+    vi.useFakeTimers();
+    trouble.length = 0;
+    const { said } = fakeSpeech(["talk", "talk"]);
+    speak("WALKED", settings);
+    vi.advanceTimersByTime(20);
+    speak("LANTERNS", settings);
+    vi.advanceTimersByTime(VOICE_START_MS * 3);
+    expect(said.map((s) => s.text)).toEqual(["Walked", "Lanterns"]);
+    expect(trouble).toEqual([]);
   });
 });

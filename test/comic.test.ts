@@ -232,11 +232,11 @@ describe("black caption boxes", () => {
 });
 
 describe("pale coloured lettering on white bubbles", () => {
-  it("detects a white bubble lettered in pale turquoise and stretches its contrast", () => {
+  it("detects a white bubble lettered in pale tinted ink and stretches its contrast", () => {
     const img = canvas(400, 300, [140, 110, 170]);
-    const TURQ: [number, number, number] = [165, 160, 200];
+    const TINT: [number, number, number] = [165, 160, 200];
     ellipse(img, 200, 150, 70, 40, false);
-    for (let x = 155; x < 245; x += 9) for (let y = 135; y < 165; y += 14) for (let dx = 0; dx < 4; dx++) for (let dy = 0; dy < 7; dy++) img.set(x + dx, y + dy, TURQ);
+    for (let x = 155; x < 245; x += 9) for (let y = 135; y < 165; y += 14) for (let dx = 0; dx < 4; dx++) for (let dy = 0; dy < 7; dy++) img.set(x + dx, y + dy, TINT);
     const found = detectBubbles(img);
     expect(found.length).toBe(1);
     expect(found[0].paleInk).toBe(true);

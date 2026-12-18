@@ -78,10 +78,10 @@ describe("mergeReread", () => {
   });
 
   it("lets fresh Roman numeral III replace saved Ill", () => {
-    const words = makeIsWord(new Set(["pont", "alexandre", "ill"]));
-    const saved = [bubble(w("Pont", 0), w("Alexandre", 50), w("Ill", 150))];
-    const fresh = [bubble(w("Pont", 0), w("Alexandre", 50), w("III", 150, 0, { confidence: 65 }))];
-    expect(text(mergeReread(saved, fresh, words).bubbles)).toEqual(["Pont Alexandre III"]);
+    const words = makeIsWord(new Set(["king", "henry", "ill"]));
+    const saved = [bubble(w("King", 0), w("Henry", 50), w("Ill", 150))];
+    const fresh = [bubble(w("King", 0), w("Henry", 50), w("III", 150, 0, { confidence: 65 }))];
+    expect(text(mergeReread(saved, fresh, words).bubbles)).toEqual(["King Henry III"]);
   });
 
   it("does not let a saved word spanning two fresh words beat one of them (mew vs me when)", () => {

@@ -98,7 +98,7 @@ MAX_INBOX_PART = 64 * 1024 * 1024
 INBOX_RE = re.compile(r"^(plan\.json|job\.json|status\.json|f\d{3}\.part\d{4})$")
 # Pack files written by tools/narrator: audio and context files carry a build stamp, so they never change.
 NARRATOR_RE = re.compile(r"^(index\.json|overrides\.json|context-[a-z0-9-]{1,40}\.json|[wac][a-z0-9-]{1,40}\.m4a)$")
-SUMMARY_FIELDS = ("id", "title", "kind", "created", "opened", "comic", "snapped", "removedPages", "rereadAt", "rereadProgress")
+SUMMARY_FIELDS = ("id", "title", "kind", "created", "opened", "position", "finished", "comic", "snapped", "removedPages", "rereadAt", "rereadProgress")
 API_VERSION = 4
 PIN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 GZIP_MIN = 8 * 1024
@@ -119,6 +119,7 @@ BUG_LABEL = "bug report"
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("application/wasm", ".wasm")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -291,6 +292,27 @@ def clean_hints(data) -> dict:
         "glowFirst": data.get("glowFirst") is True,
         "marks": data.get("marks") is not False,
         "terms": data.get("terms") if data.get("terms") in ("og", "animals", "wilson") else "og",
+        "updated": updated if isinstance(updated, (int, float)) and not isinstance(updated, bool) else 0,
+    }
+
+
+def clean_pronunciations(data) -> dict:
+    """Custom word -> phonetic spelling overrides managed by grown-ups."""
+    data = data if isinstance(data, dict) else {}
+    raw_entries = data.get("entries") if isinstance(data.get("entries"), dict) else {}
+    entries: dict[str, str] = {}
+    for k, v in raw_entries.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            continue
+        word = re.sub(r"^[^a-z]+|[^a-z']+$", "", k.replace("\u2019", "'").replace("\u2018", "'").strip().lower())
+        say = re.sub(r"\s+", " ", v).strip()[:60]
+        if word and len(word) <= 40 and say:
+            entries[word] = say
+        if len(entries) >= 500:
+            break
+    updated = data.get("updated")
+    return {
+        "entries": entries,
         "updated": updated if isinstance(updated, (int, float)) and not isinstance(updated, bool) else 0,
     }
 
@@ -851,6 +873,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.put_pin()
             if parts == ["api", "hints"]:
                 return self.put_hints()
+            if parts == ["api", "pronunciations"]:
+                return self.put_pronunciations()
             if len(parts) == 3 and parts[:2] == ["api", "phonograms"]:
                 return self.put_phonogram(parts[2])
             if parts == ["api", "vocab-progress"]:
@@ -913,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"pin": self.read_pin()})
         if parts == ["hints"]:
             return self.send_json(self.read_hints())
+        if parts == ["pronunciations"]:
+            return self.send_json(self.read_pronunciations())
         if parts == ["vocab-progress"]:
             return self.send_json(self.events.read_vocab_progress())
         if parts == ["vocab"]:
@@ -1197,6 +1223,30 @@ class Handler(BaseHTTPRequestHandler):
         hints = clean_hints(data)
         write_atomic(self.hints_path(), json.dumps(hints).encode("utf-8"))
         return self.send_json(hints)
+
+    def pronunciations_path(self) -> Path:
+        return self.store.books.parent / "pronunciations.json"
+
+    def read_pronunciations(self) -> dict:
+        try:
+            data = json.loads(self.pronunciations_path().read_text("utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        return clean_pronunciations(data)
+
+    def put_pronunciations(self):
+        body = self.read_body(128 * 1024)
+        if body is None:
+            return
+        try:
+            data = json.loads(body or b"{}")
+        except json.JSONDecodeError:
+            return self.error(HTTPStatus.BAD_REQUEST, "invalid JSON")
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
+            return self.error(HTTPStatus.BAD_REQUEST, "send {\"entries\": {\"word\": \"say as\"}, \"updated\": ms}")
+        prons = clean_pronunciations(data)
+        write_atomic(self.pronunciations_path(), json.dumps(prons).encode("utf-8"))
+        return self.send_json(prons)
 
     def get_vocab(self):
         qs = parse_qs(urlparse(self.path).query)

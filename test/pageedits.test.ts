@@ -203,7 +203,7 @@ describe("pending edits (device copy until the book server confirms)", () => {
     const s = kv();
     writePending("b1", 7, [], 0, s);
     expect(applyPending([{ bubbles: [] }], readPending("b1", s))).toBe(false);
-    s.setItem("ebooks.pageEdits.v2.b2", "{not json");
+    s.setItem("read-aloud.pageEdits.v2.b2", "{not json");
     expect(readPending("b2", s)).toBeNull();
     expect(readPending("missing", null)).toBeNull();
   });

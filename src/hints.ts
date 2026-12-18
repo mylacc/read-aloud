@@ -4,7 +4,7 @@
  * chunks or syllables as their recorded sounds play (lib/phonograms.ts), and
  * holds the grown-ups' settings for it.
  *
- * Off unless a grown-up switches it on for the book. Whenever a hint can't be
+ * On by default unless a grown-up switches it off for the book. Whenever a hint can't be
  * given (the dictionary or the sounds haven't loaded, a clip is missing) the
  * word is said as it always was: a tap is never ignored.
  */
@@ -15,7 +15,8 @@ import { readLocalProfile, saveProfile, syncProfile, tickPatterns, type StoredPr
 import type { Book } from "./lib/library";
 import { BOOK_SERVER } from "./lib/machines";
 import { onAdjacentLine } from "./lib/misclicks";
-import { cardWords, loadPronDict, MARK_TERMS, markWord, PATTERNS, type MarkTerms, type PronDict, type SoundedWord } from "./lib/phonics";
+import { buildMarksCard } from "./lib/markcard";
+import { loadPronDict, MARK_TERMS, PATTERNS, type MarkTerms, type PronDict, type SoundedWord } from "./lib/phonics";
 import { PhonogramPlayer, type SoundGroup } from "./lib/phonograms";
 import { normalizeWord, type TapExtra } from "./lib/readinglog";
 
@@ -138,60 +139,8 @@ function markerFor(el: HTMLElement, coreLength: number, cuts: number[], syllable
  * and boxes glued sounds. `shown` is the word as it looks on the page (capitals kept).
  */
 function marksCard(el: HTMLElement, shown: string, s: SoundedWord, terms: MarkTerms): Marker & { remove(): void } {
-  const marks = markWord(s);
-  const words = cardWords(s, marks, terms);
-  const letters = shown.length === s.word.length ? shown : s.word;
-  const card = document.createElement("div");
-  card.className = "cv-card";
-  card.setAttribute("role", "status");
-  const head = document.createElement("div");
-  head.className = "cv-head";
-  head.textContent = words.head;
-  card.classList.toggle("no-cv", !words.cv);
-  const row = document.createElement("div");
-  row.className = "cv-word";
-  const cells: { from: number; to: number; node: HTMLElement }[] = [];
-  s.syllables.forEach((sy, i) => {
-    if (i) row.append(Object.assign(document.createElement("span"), { className: "cv-split", textContent: "/" }));
-    const syl = document.createElement("div");
-    syl.className = "cv-syl";
-    const cellsRow = document.createElement("div");
-    cellsRow.className = "cv-cells";
-    for (let at = sy.from; at < sy.to; ) {
-      const label = marks.labels.find((l) => l.from <= at && at < l.to);
-      const to = Math.min(sy.to, label ? label.to : at + 1);
-      const cell = document.createElement("span");
-      cell.className = "cv-cell";
-      const top = document.createElement("span");
-      top.className = "cv-l";
-      const mark = marks.vowels.find((v) => v.at === at);
-      if (mark) top.classList.add(mark.mark);
-      if (label?.label === "e") top.classList.add("silent");
-      top.textContent = letters.slice(at, to);
-      const under = document.createElement("span");
-      under.className = "cv-u";
-      // C or V goes under the letters. A silent e is struck out instead, and an ending taught whole
-      // (-tion, -ed, the le of ta-ble) is named by its syllable's type.
-      under.textContent = words.cv && label && label.from === at && (label.label === "C" || label.label === "V") ? label.label : "";
-      if (words.marked) {
-        const box = marks.glued.find(([a, b]) => a <= at && to <= b);
-        // Inside a glued sound the box says it all: ng there isn't underlined as well.
-        if (!box && marks.teams.some(([a, b]) => a <= at && to <= b)) top.classList.add("team");
-        if (box) cell.classList.add("glued", ...(box[0] === at ? ["glued-first"] : []), ...(box[1] === to ? ["glued-last"] : []));
-      }
-      cell.append(top, under);
-      cellsRow.append(cell);
-      cells.push({ from: at, to, node: cell });
-      at = to;
-    }
-    const type = document.createElement("div");
-    type.className = "cv-type";
-    type.textContent = words.types[i];
-    syl.append(cellsRow, type);
-    row.append(syl);
-  });
-  if (head.textContent) card.append(head);
-  card.append(row);
+  const handle = buildMarksCard(shown, s, terms);
+  const card = handle.element;
   document.body.append(card);
   // Above the word when there is room, otherwise below it; never off the side of the screen.
   const r = el.getBoundingClientRect();
@@ -204,10 +153,10 @@ function marksCard(el: HTMLElement, shown: string, s: SoundedWord, terms: MarkTe
   card.style.top = `${Math.max(8, top)}px`;
   return {
     mark(ranges) {
-      for (const c of cells) c.node.classList.toggle("on", ranges.some(([a, b]) => c.from >= a && c.to <= b));
+      handle.mark(ranges);
     },
     clear() {
-      for (const c of cells) c.node.classList.remove("on");
+      handle.clear();
     },
     remove() {
       card.remove();
@@ -257,7 +206,8 @@ export function initHints(host: HintHost): Hints {
   let glowing: { el: HTMLElement; text: string; timer: number; again: boolean; extra: TapExtra } | null = null;
   let last: { word: string; isName: boolean; plan: WordPlan; kind: HintKind } | null = null;
 
-  const on = () => Boolean(host.book()?.hints);
+  const isHintsOn = (book: Book | null) => Boolean(book && book.hints !== false);
+  const on = () => isHintsOn(host.book());
 
   function keyOf(el: HTMLElement): string {
     let k = keys.get(el);
@@ -466,8 +416,9 @@ export function initHints(host: HintHost): Hints {
 
   function showSettings(): void {
     const book = host.book();
-    $<HTMLInputElement>("hints-on").checked = Boolean(book?.hints);
-    $("hint-options").hidden = !book?.hints;
+    const enabled = isHintsOn(book);
+    $<HTMLInputElement>("hints-on").checked = enabled;
+    $("hint-options").hidden = !enabled;
     $<HTMLSelectElement>("hint-steps").value = String(profile.maxSteps);
     $<HTMLInputElement>("hint-glow").checked = profile.glowFirst;
     $<HTMLInputElement>("hint-marks").checked = profile.marks;
@@ -481,6 +432,10 @@ export function initHints(host: HintHost): Hints {
       all.checked = ticked === ids.length;
       all.indeterminate = ticked > 0 && ticked < ids.length;
     }
+    const selAll = document.getElementById("hint-select-all") as HTMLButtonElement | null;
+    if (selAll) selAll.disabled = known.size === PATTERNS.length;
+    const deselAll = document.getElementById("hint-deselect-all") as HTMLButtonElement | null;
+    if (deselAll) deselAll.disabled = known.size === 0;
     updateNote();
   }
 
@@ -551,7 +506,7 @@ export function initHints(host: HintHost): Hints {
   $("hints-on").addEventListener("change", () => {
     const book = host.book();
     if (!book) return;
-    const was = Boolean(book.hints);
+    const was = book.hints;
     const want = $<HTMLInputElement>("hints-on").checked;
     book.hints = want;
     ladder.reset();
@@ -568,6 +523,8 @@ export function initHints(host: HintHost): Hints {
     for (const pattern of ($("hint-last-tick").dataset.patterns ?? "").split(",").filter(Boolean)) known = tickPatterns(known, { pattern }, true);
     change({ known });
   });
+  $("hint-select-all")?.addEventListener("click", () => change({ known: tickPatterns(profile.known, { all: true }, true) }));
+  $("hint-deselect-all")?.addEventListener("click", () => change({ known: tickPatterns(profile.known, { all: true }, false) }));
   $("hint-steps").addEventListener("change", () => change({ maxSteps: $<HTMLSelectElement>("hint-steps").value === "1" ? 1 : 2 }));
   $("hint-glow").addEventListener("change", () => change({ glowFirst: $<HTMLInputElement>("hint-glow").checked }));
   $("hint-marks").addEventListener("change", () => change({ marks: $<HTMLInputElement>("hint-marks").checked }));

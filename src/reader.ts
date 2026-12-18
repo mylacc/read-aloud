@@ -5,18 +5,22 @@ import "@fontsource/opendyslexic/700.css";
 import "./reader.css";
 import { rereadWhen } from "./lib/when";
 import {
+  bookProgress,
   deleteBook,
   exportBook,
+  flushOfflineProgress,
   getBook,
   importBook,
   listBooks,
   moveToServer,
   newId,
+  removeBookOffline,
   removePage,
   renameBook,
   rereadBook,
   rereadBookPage,
   saveBook,
+  saveBookOffline,
   saveBookOptions,
   saveProgress,
   serverAvailable,
@@ -24,6 +28,9 @@ import {
   type Book,
   type BookSummary,
 } from "./lib/library";
+import { formatBytes, offlineAppMode, registerOfflineApp } from "./lib/offline";
+import { cleanSayAs, cleanWordKey, readLocalPronunciations, savePronunciations, syncPronunciations, type PronunciationProfile } from "./lib/pronunciations";
+import { initReadingRuler, type ReadingRuler } from "./lib/ruler";
 import { bookEpub, bookFileName, bookTxt } from "./lib/bookexport";
 import { describeCoverage, needsCheck } from "./lib/coverage";
 import { segmentParagraph } from "./lib/segment";
@@ -43,6 +50,7 @@ import {
   DEFAULT_SPEECH,
   getVoices,
   onStopSpeaking,
+  onVoiceTrouble,
   pickDefaultVoice,
   speak,
   speechSupported,
@@ -63,6 +71,7 @@ interface ReaderSettings extends SpeechSettings {
   size: "s" | "m" | "l" | "xl";
   font: "rounded" | "serif" | "mono" | "clear" | "dyslexic";
   spacing: boolean;
+  readingRuler: boolean;
   slowRepeat: boolean;
   showBoxes: boolean;
   /**
@@ -79,7 +88,7 @@ interface ReaderSettings extends SpeechSettings {
   narrationClips: "page" | "clean";
 }
 
-const SETTINGS_KEY = "ebooks.reader.v1";
+const SETTINGS_KEY = "read-aloud.reader.v1";
 const SIZES = { s: "20px", m: "26px", l: "32px", xl: "40px" };
 const FONTS = {
   rounded: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif',
@@ -89,7 +98,7 @@ const FONTS = {
   dyslexic: '"OpenDyslexic", Verdana, sans-serif',
 };
 
-let settings: ReaderSettings = { ...DEFAULT_SPEECH, size: "m", font: "rounded", spacing: false, slowRepeat: true, showBoxes: false, tapVoice: "narrator", markComputer: false, holdVoice: "computer", narrationClips: "page" };
+let settings: ReaderSettings = { ...DEFAULT_SPEECH, size: "m", font: "rounded", spacing: false, readingRuler: false, slowRepeat: true, showBoxes: false, tapVoice: "narrator", markComputer: false, holdVoice: "computer", narrationClips: "page" };
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
   // Before 2026-10-19 the reader offered the two narrator kinds separately.
@@ -117,6 +126,9 @@ function applySettings(): void {
   $<HTMLInputElement>("slow-repeat").checked = settings.slowRepeat;
   $<HTMLInputElement>("spacing").checked = settings.spacing;
   document.documentElement.classList.toggle("wide-spacing", settings.spacing);
+  const rulerBox = document.getElementById("reading-ruler") as HTMLInputElement | null;
+  if (rulerBox) rulerBox.checked = settings.readingRuler;
+  updateRuler();
   $<HTMLInputElement>("show-boxes").checked = settings.showBoxes;
   $("page-frame").classList.toggle("show-boxes", settings.showBoxes);
   updatePageCheck();
@@ -223,9 +235,21 @@ let tapSeq = 0;
 
 /** Sound-it-out hints (see hints.ts); null until the reader has started. */
 let hints: Hints | null = null;
+/** Optional reading focus ruler for text books. */
+let ruler: ReadingRuler | null = null;
+
+function updateRuler(): void {
+  const row = document.getElementById("reading-ruler-row");
+  if (row) row.hidden = currentBook?.kind !== "text";
+  const active = Boolean(settings.readingRuler && currentBook?.kind === "text");
+  ruler?.setActive(active);
+  if (active) ruler?.refresh();
+}
 
 /** A tap on a word: the next sound-it-out hint in a book that has them switched on, otherwise the word. */
 function tapWord(el: HTMLElement, text: string): void {
+  if (currentBook?.kind === "text") ruler?.moveToElement(el);
+  updateLastWordActions(text);
   if (hints?.tap(el, text)) {
     lastWord = { el, at: Date.now(), text };
     return;
@@ -685,6 +709,7 @@ async function showLibrary(): Promise<void> {
   endSession();
   partObserver?.disconnect();
   currentBook = null;
+  updateRuler();
   document.body.classList.remove("arrows-only");
   pageEditor?.exit();
   if (trimming) stopTrimming();
@@ -693,14 +718,37 @@ async function showLibrary(): Promise<void> {
   showQuickReport(false);
   document.title = "Read Aloud";
   const [books, serverUp] = await Promise.all([listBooks(), serverAvailable()]);
+  const hasOfflineBooks = books.some((b) => b.offline);
+  const banner = document.getElementById("offline-banner");
+  if (banner) {
+    if (!serverUp && hasOfflineBooks) {
+      banner.textContent = "Offline mode — showing books saved on this device. Reading progress will sync when you're back on Wi-Fi.";
+      banner.hidden = false;
+    } else if (!serverUp) {
+      banner.textContent = `Offline — can't reach ${BOOK_SERVER}. Save books offline while connected so they work on trips.`;
+      banner.hidden = false;
+    } else if (hasOfflineBooks && offlineAppMode() === "http-only") {
+      banner.textContent =
+        "Offline books are saved on this device. Tip: over plain HTTP, keep this tab open before leaving Wi-Fi (or open over HTTPS so an installed home-screen icon launches offline too).";
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  }
   const list = $("library-list");
   list.innerHTML = "";
+  const finishedList = document.getElementById("finished-list");
+  if (finishedList) finishedList.innerHTML = "";
+  const finishedShelf = document.getElementById("finished-shelf") as HTMLDetailsElement | null;
+  const finishedCountEl = document.getElementById("finished-count");
   // While the processing machine works on an audiobook, keep its progress on the book up to date.
   clearTimeout(libraryRefresh);
   if (books.some((b) => jobBusy(b.narratorJob)))
     libraryRefresh = window.setTimeout(() => !$("library-view").hidden && !$<HTMLDialogElement>("narrator-dialog").open && void showLibrary(), 20000);
   $("library-empty").hidden = books.length > 0;
+  let finishedCount = 0;
   for (const b of books) {
+    const prog = bookProgress(b);
     const li = document.createElement("li");
     li.className = "book-card";
     const open = document.createElement("button");
@@ -710,6 +758,8 @@ async function showLibrary(): Promise<void> {
     cover.className = "book-cover";
     cover.textContent = (b.title.trim()[0] ?? "?").toUpperCase();
     const info = document.createElement("span");
+    info.style.flex = "1";
+    info.style.minWidth = "0";
     const name = document.createElement("span");
     name.className = "book-name";
     name.textContent = b.title;
@@ -720,7 +770,33 @@ async function showLibrary(): Promise<void> {
         ? `${b.comic ? "Comic" : b.snapped ? "Photos" : "Pages"} · ${b.size} page${b.size === 1 ? "" : "s"}`
         : `Text · ${Math.max(1, Math.round(b.size / 1500))} min read`;
     if (serverUp) meta.textContent += b.where === "server" ? ` · on ${BOOK_SERVER}` : " · this device only";
+    if (b.offline) {
+      const badge = document.createElement("span");
+      badge.className = "book-offline-badge";
+      badge.textContent = ` · ✓ Offline${b.offlineBytes ? ` (${formatBytes(b.offlineBytes)})` : ""}`;
+      meta.append(badge);
+    } else if (b.offlinePartial) {
+      const badge = document.createElement("span");
+      badge.className = "book-offline-badge";
+      badge.textContent = ` · Offline paused (${b.offlinePartial.done}/${b.offlinePartial.total})`;
+      meta.append(badge);
+    }
     info.append(name, document.createElement("br"), meta);
+    if (prog.label) {
+      const pWrap = document.createElement("div");
+      pWrap.className = "book-progress";
+      const pBar = document.createElement("div");
+      pBar.className = "book-progress-bar";
+      pBar.setAttribute("aria-hidden", "true");
+      const pFill = document.createElement("span");
+      pFill.style.width = `${prog.pct}%`;
+      pBar.append(pFill);
+      const pLbl = document.createElement("span");
+      pLbl.className = "book-progress-label";
+      pLbl.textContent = prog.label;
+      pWrap.append(pBar, pLbl);
+      info.append(pWrap);
+    }
     const narr = narratorLabel(b.narrator, b.narratorJob, bookAhead(books.map((o) => ({ id: o.id, title: o.title, job: o.narratorJob })), b.id));
     if (narr) {
       const line = document.createElement("span");
@@ -790,6 +866,43 @@ async function showLibrary(): Promise<void> {
     del.classList.add("danger");
     tools.append(rename, exp, txt, epub, del);
     if (b.where === "server") {
+      if (b.offline) {
+        const rmOff = toolButton("Remove offline", async () => {
+          if (!confirm(`Remove the offline copy of "${b.title}" from this device? (The copy on ${BOOK_SERVER} stays safe.)`)) return;
+          await removeBookOffline(b.id);
+          void showLibrary();
+        });
+        rmOff.title = `Free space on this device; keeps the book on ${BOOK_SERVER}`;
+        tools.append(rmOff);
+      } else if (serverUp) {
+        const label = b.offlinePartial
+          ? `↻ Resume offline (${b.offlinePartial.done}/${b.offlinePartial.total})`
+          : "⬇ Save offline";
+        const saveOff = toolButton(label, async () => {
+          saveOff.disabled = true;
+          saveOff.textContent = b.offlinePartial
+            ? `Resuming ${b.offlinePartial.done}/${b.offlinePartial.total}…`
+            : "Saving…";
+          try {
+            const res = await saveBookOffline(b.id, (done, total) => {
+              saveOff.textContent = total ? `Saving ${done}/${total}…` : "Saving…";
+            });
+            alert(`Saved "${b.title}" offline (${formatBytes(res.bytes)}).`);
+          } catch (e) {
+            alert((e as Error).message);
+          }
+          void showLibrary();
+        });
+        saveOff.title = "Download this book onto this device so it works without Wi-Fi (keeps screen awake and resumes if interrupted)";
+        tools.append(saveOff);
+        if (b.offlinePartial) {
+          const clearPart = toolButton("Clear partial", async () => {
+            await removeBookOffline(b.id);
+            void showLibrary();
+          });
+          tools.append(clearPart);
+        }
+      }
       const narrBtn = toolButton("🎙 Narrator audio…", () => openNarratorDialog(b, () => void showLibrary()));
       narrBtn.classList.add("grownup-only");
       tools.append(narrBtn);
@@ -822,12 +935,31 @@ async function showLibrary(): Promise<void> {
       });
       tools.append(move);
     }
+    const finishToggle = toolButton(prog.finished ? "Read again" : "Mark finished", async () => {
+      try {
+        await saveBookOptions(b, { finished: !prog.finished });
+      } catch (e) {
+        alert(`Couldn't update shelf: ${(e as Error).message}`);
+      }
+      void showLibrary();
+    });
+    if (!prog.finished) finishToggle.classList.add("grownup-only");
+    tools.append(finishToggle);
     li.append(open, tools);
-    list.append(li);
+    if (prog.finished && finishedList) {
+      finishedList.append(li);
+      finishedCount++;
+    } else {
+      list.append(li);
+    }
+  }
+  if (finishedShelf && finishedCountEl) {
+    finishedCountEl.textContent = String(finishedCount);
+    finishedShelf.hidden = finishedCount === 0;
   }
 }
 
-const REREAD_CURSOR_KEY = "ebooks-reread-progress";
+const REREAD_CURSOR_KEY = "read-aloud-reread-progress";
 
 function readLocalRereadProgress(): Record<string, number> {
   try {
@@ -1065,6 +1197,7 @@ async function openBook(id: string): Promise<void> {
   $("delete-page").textContent =
     grownupLabel(book.kind === "pages" ? "🗑️ Delete this page (press and hold)" : "🗑️ Delete paragraphs (press and hold)");
   applyArrowsOnly();
+  updateRuler();
   hints?.bookChanged();
   if (book.kind === "text") renderText(book);
   else showPage(book.position || 0);
@@ -1419,6 +1552,11 @@ function initReading(): void {
   }
   $("spacing").addEventListener("change", () => {
     settings.spacing = $<HTMLInputElement>("spacing").checked;
+    applySettings();
+    saveSettings();
+  });
+  document.getElementById("reading-ruler")?.addEventListener("change", () => {
+    settings.readingRuler = $<HTMLInputElement>("reading-ruler").checked;
     applySettings();
     saveSettings();
   });
@@ -1791,8 +1929,156 @@ function initReadingLog(): void {
   });
 }
 
+// ---------- custom pronunciations & quick name actions (grown-up settings) ----------
+
+let pronProfile: PronunciationProfile = readLocalPronunciations();
+let pronOnServer = true;
+let lastTappedWord = "";
+
+function updateLastWordActions(rawWord: string): void {
+  const norm = cleanWordKey(rawWord);
+  lastTappedWord = norm;
+  const box = document.getElementById("last-word-actions");
+  const lbl = document.getElementById("last-word-label");
+  const nameBtn = document.getElementById("last-word-name") as HTMLButtonElement | null;
+  if (!box || !lbl || !nameBtn) return;
+  if (!norm) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const shown = rawWord.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "") || norm;
+  lbl.textContent = `Last tapped: “${shown}”`;
+  const alreadyName = bookNames.has(norm);
+  nameBtn.textContent = alreadyName ? "✓ Marked as name" : "+ Mark as name";
+  nameBtn.disabled = alreadyName;
+}
+
+async function markLastWordAsName(): Promise<void> {
+  const norm = lastTappedWord;
+  if (!norm) return;
+  const btn = document.getElementById("last-word-name") as HTMLButtonElement | null;
+  if (btn) btn.disabled = true;
+  bookNames.add(norm);
+  try {
+    const r = await fetch("/api/names", { cache: "no-store" });
+    const cur = r.ok ? ((await r.json()) as { names?: string[]; notNames?: string[] }) : { names: [], notNames: [] };
+    const names = new Set(cur.names ?? []);
+    const notNames = new Set(cur.notNames ?? []);
+    names.add(norm);
+    notNames.delete(norm);
+    await fetch("/api/names", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names: [...names], notNames: [...notNames] }),
+    });
+  } catch {
+    /* offline or local-only book */
+  }
+  if (btn) btn.textContent = "✓ Marked as name";
+}
+
+function renderPronunciations(): void {
+  const entries = Object.entries(pronProfile.entries).sort((a, b) => a[0].localeCompare(b[0]));
+  const countEl = document.getElementById("pron-count");
+  if (countEl) countEl.textContent = String(entries.length);
+  const list = document.getElementById("pron-list");
+  if (list) {
+    list.replaceChildren();
+    for (const [word, say] of entries) {
+      const li = document.createElement("li");
+      li.className = "pron-item";
+      const txt = document.createElement("span");
+      txt.className = "pron-item-text";
+      const b = document.createElement("b");
+      b.textContent = word;
+      txt.append(b, document.createTextNode(` → ${say}`));
+      const actions = document.createElement("span");
+      actions.className = "pron-item-actions";
+      const testBtn = document.createElement("button");
+      testBtn.type = "button";
+      testBtn.className = "btn";
+      testBtn.textContent = "▶";
+      testBtn.setAttribute("aria-label", `Test pronunciation for ${word}`);
+      testBtn.addEventListener("click", () => speak(word, settings));
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn";
+      rmBtn.textContent = "✕";
+      rmBtn.setAttribute("aria-label", `Remove pronunciation for ${word}`);
+      rmBtn.addEventListener("click", () => {
+        const next = { ...pronProfile.entries };
+        delete next[word];
+        void updatePronunciations(next);
+      });
+      actions.append(testBtn, rmBtn);
+      li.append(txt, actions);
+      list.append(li);
+    }
+  }
+  const note = document.getElementById("pron-note");
+  if (note) {
+    note.hidden = pronOnServer;
+    if (!pronOnServer) note.textContent = `Saved on this device only (${BOOK_SERVER} needs a restart or connection to sync pronunciations).`;
+  }
+}
+
+async function updatePronunciations(entries: Record<string, string>): Promise<void> {
+  const res = await savePronunciations(entries);
+  pronProfile = res.profile;
+  pronOnServer = res.onServer;
+  renderPronunciations();
+}
+
+function initPronunciations(): void {
+  renderPronunciations();
+  void syncPronunciations().then((res) => {
+    pronProfile = res.profile;
+    pronOnServer = res.onServer;
+    renderPronunciations();
+  });
+  const wordIn = document.getElementById("pron-word") as HTMLInputElement | null;
+  const sayIn = document.getElementById("pron-say") as HTMLInputElement | null;
+  document.getElementById("last-word-name")?.addEventListener("click", () => void markLastWordAsName());
+  document.getElementById("last-word-pron")?.addEventListener("click", () => {
+    if (!lastTappedWord) return;
+    const det = document.getElementById("pron-details") as HTMLDetailsElement | null;
+    if (det) det.open = true;
+    if (wordIn) wordIn.value = lastTappedWord;
+    if (sayIn) {
+      sayIn.value = pronProfile.entries[lastTappedWord] ?? "";
+      sayIn.focus();
+    }
+  });
+  document.getElementById("pron-test")?.addEventListener("click", () => {
+    const say = cleanSayAs(sayIn?.value ?? "") || cleanWordKey(wordIn?.value ?? "");
+    if (say) speak(say, settings);
+  });
+  document.getElementById("pron-add")?.addEventListener("click", () => {
+    const word = cleanWordKey(wordIn?.value ?? "");
+    const say = cleanSayAs(sayIn?.value ?? "");
+    if (!word || !say) return;
+    const next = { ...pronProfile.entries, [word]: say };
+    if (wordIn) wordIn.value = "";
+    if (sayIn) sayIn.value = "";
+    void updatePronunciations(next);
+  });
+}
+
 function init(): void {
+  ruler = initReadingRuler();
   applySettings();
+  void registerOfflineApp().then(() => {
+    if (!$("library-view").hidden) void showLibrary();
+  });
+  window.addEventListener("online", () => {
+    void flushOfflineProgress();
+    if (!$("library-view").hidden) void showLibrary();
+  });
+  window.addEventListener("offline", () => {
+    if (!$("library-view").hidden) void showLibrary();
+  });
+  initPronunciations();
   initNarratorDialog();
   $("narrator-offer-no").addEventListener("click", () => ($("narrator-offer").hidden = true));
   $("narrator-offer-add").addEventListener("click", () => {
@@ -1813,6 +2099,10 @@ function init(): void {
     saveBookHints: (book, on) => saveBookOptions(book, { hints: on }),
   });
   $("no-speech").hidden = speechSupported();
+  // The computer voice can occasionally go quiet in a long-open browser tab: show a reload banner instead of silent taps.
+  onVoiceTrouble(() => ($("voice-trouble").hidden = false));
+  $("voice-trouble-reload").addEventListener("click", () => location.reload());
+  $("voice-trouble-close").addEventListener("click", () => ($("voice-trouble").hidden = true));
   void fillVoices();
   if (speechSupported()) speechSynthesis.addEventListener?.("voiceschanged", () => void fillVoices());
   initReading();

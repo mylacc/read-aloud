@@ -19,7 +19,7 @@ const PAGE_NUMBER_LINE =
   /^\s*(?:(?:page\s*)?\d{1,4}(?:\s*(?:[o0]f|\/)\s*\d{1,5})?|location\s+\d+\s+[o0]f\s+\d+.*|\d{1,3}\s*%|\d+\s*mins?\s+left\s+in\s+(?:chapter|book).*)\s*$/i;
 
 /** A line that is only a page number or a Kindle footer. */
-/** Kindle's footer as one OCR line: "4 mins left in chapter  Page 89 of 338 • 25%  1 hrs 14 mins left in book". */
+/** E-reader footer as one OCR line: "4 mins left in chapter  Page 12 of 200 • 6%  1 hr 15 mins left in book". */
 const KINDLE_FOOTER = /\b\d+\s*(?:hrs?|mins?)\b.*\bleft in (?:chapter|book)\b|^\W*(?:page|location)\s+\d+\s+[o0]f\s+\d+\b/i;
 
 /** A footer number as OCR reads it: "11" often comes back as "Il" or "l1". */
@@ -35,7 +35,7 @@ const KINDLE_FOOTER_PARTS = new RegExp(
   "gi",
 );
 
-/** A line made only of status-bar pieces and separators ("Learning reading speed... Page Il of 452 « 0%"). */
+/** A line made only of status-bar pieces and separators ("Learning reading speed... Page Il of 200 « 0%"). */
 function isKindleStatusBar(line: string): boolean {
   if (line.length > 120) return false;
   const rest = line.replace(KINDLE_FOOTER_PARTS, "");

@@ -15,13 +15,15 @@ export interface StoredProfile extends HintProfile {
   updated: number;
 }
 
-const KEY = "ebooks.hints.v1";
+const KEY = "read-aloud.hints.v1";
 const IDS = new Set(PATTERNS.map((p) => p.id));
 
-/** Whatever was stored, made safe: known pattern ids only, 1 or 2 steps. */
+/** Whatever was stored, made safe: known pattern ids only (defaulting to all patterns on when unset), 1 or 2 steps. */
 export function cleanProfile(raw: unknown): StoredProfile {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<StoredProfile>;
-  const known = Array.isArray(r.known) ? [...new Set(r.known.filter((k): k is string => typeof k === "string" && IDS.has(k)))] : [];
+  const known = Array.isArray(r.known)
+    ? [...new Set(r.known.filter((k): k is string => typeof k === "string" && IDS.has(k)))]
+    : [...DEFAULT_PROFILE.known];
   return {
     known,
     maxSteps: r.maxSteps === 1 ? 1 : DEFAULT_PROFILE.maxSteps,
@@ -72,6 +74,10 @@ export async function syncProfile(): Promise<{ profile: StoredProfile; onServer:
     const has = (key: string) => !!raw && typeof raw === "object" && key in raw;
     if (!has("marks")) remote.marks = local.marks;
     if (!has("terms")) remote.terms = local.terms;
+    if (remote.updated === 0 && local.updated === 0) {
+      // Neither device nor server has saved a custom checklist yet: default all patterns on.
+      return { profile: cleanProfile(null), onServer: true };
+    }
     if (remote.updated >= local.updated) {
       writeLocal(remote);
       return { profile: remote, onServer: true };
@@ -90,10 +96,11 @@ export async function saveProfile(p: HintProfile): Promise<{ profile: StoredProf
 }
 
 /**
- * The known patterns after a grown-up ticks or unticks one pattern, or a whole
- * category (every pattern in it at once). Kept in checklist order.
+ * The known patterns after a grown-up ticks or unticks one pattern, a whole
+ * category, or every pattern at once. Kept in checklist order.
  */
-export function tickPatterns(known: string[], target: { pattern?: string; group?: string }, on: boolean): string[] {
+export function tickPatterns(known: string[], target: { pattern?: string; group?: string; all?: boolean }, on: boolean): string[] {
+  if (target.all) return on ? PATTERNS.map((p) => p.id) : [];
   const ids = target.pattern ? [target.pattern] : PATTERNS.filter((p) => p.group === target.group).map((p) => p.id);
   const set = new Set(known);
   for (const id of ids) {

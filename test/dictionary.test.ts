@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { barAsI, commonerWord, correctWord, parenAsW, digitsAsLetters, ellAsI, illAsIll, jAsU, phrasePForD, slantAsSlash, soAsFifty, makeIsWord, makeSplitWord, rareDReadAsP, restoreApostrophe, romanThree, paredTo, showsAReadAsR, showsDReadAsP, swapCE, swapRA, swapHN, swapOA, swapRNM } from "../src/lib/dictionary";
 
-const isWord = makeIsWord(new Set("because up versus uh stylized marcus the heroes giants well lip kingdom wronged".split(" ")));
+const isWord = makeIsWord(new Set("because up versus uh wait marcus the heroes giants well lip kingdom wronged".split(" ")));
 
 describe("dictionary", () => {
   it("accepts contractions, possessives and ellipsis-joined words", () => {
     expect(isWord("DON'T")).toBe(true);
     expect(isWord("MARCUS'S")).toBe(true);
-    expect(isWord("UH...STYLIZED")).toBe(true);
+    expect(isWord("UH...WAIT")).toBe(true);
     expect(isWord("BECALISE")).toBe(false);
   });
 
-  it("reads R as A in lettering whose A reads as R (Stylized's balloons)", () => {
+  it("reads R as A in stylized lettering whose A reads as R", () => {
     const words = makeIsWord(new Set("speak search make save wait as has jealousy dare detonate battle forward rat hrs".split(" ")));
     expect(showsAReadAsR("SPERK", words)).toBe(true);
     expect(showsAReadAsR("JERLOUSY", words)).toBe(true);
@@ -53,7 +53,7 @@ describe("dictionary", () => {
     expect(swapCE("feee", words)).toBeNull(); // no swap makes a word
     expect(swapCE("MEREY", words)).toBeNull(); // capitals don't close up like that
     expect(swapCE("eede", words)).toBe("cede");
-    // The same misread found all through two saved novels, in forms the first rule missed:
+    // Common c-as-e forms in rounded lowercase comic lettering:
     expect(swapCE("ean", words)).toBe("can"); // three letters
     expect(swapCE("ean’t", words)).toBe("can’t"); // a contraction
     expect(swapCE("erush’s", words)).toBe("crush’s"); // a possessive
@@ -84,15 +84,14 @@ describe("dictionary", () => {
   });
 
   it("swaps a c read as e inside the dictionary word a longer word ends in", () => {
-    const words = makeIsWord(new Set("dynamic catching fire crone chap case noggin sophist".split(" ")));
-    expect(swapCE("Hydrodynamies", words)).toBe("Hydrodynamics"); // hydro + dynamic + s
-    expect(swapCE("Hydrodynamie,", words)).toBe("Hydrodynamic,");
-    expect(swapCE("aerodynamie", words)).toBe("aerodynamic");
-    expect(swapCE("flycatehing!", words)).toBe("flycatching!"); // fly + catching
+    const words = makeIsWord(new Set("medical watching fire crone chap case pebble sophist".split(" ")));
+    expect(swapCE("Biomedieals", words)).toBe("Biomedicals"); // bio + medical + s
+    expect(swapCE("Biomedieal,", words)).toBe("Biomedical,");
+    expect(swapCE("birdwatehing!", words)).toBe("birdwatching!"); // bird + watching
     expect(swapCE("chaperone", words)).toBeNull(); // "chap" + "crone" would swap the word's first letter: no
-    expect(swapCE("Nogginease", words)).toBeNull(); // likewise "noggin" + "case"
+    expect(swapCE("Pebbleease", words)).toBeNull(); // likewise "pebble" + "case"
     expect(swapCE("Maya", words)).toBeNull(); // a name: no 5-letter word to end in
-    expect(swapCE("dynamies", words)).toBeNull(); // no front part: the whole word must be one then
+    expect(swapCE("medieals", words)).toBeNull(); // no front part: the whole word must be one then
   });
 
   it("swaps an o read for round-hand a when exactly one swap makes a word", () => {
@@ -100,7 +99,7 @@ describe("dictionary", () => {
     expect(swapOA("gove", words)).toBe("gave");
     expect(swapOA("gove,", words)).toBe("gave,");
     expect(swapOA("poss", words)).toBe("pass");
-    expect(swapOA("San", words)).toBeNull(); // capitalised: San Diego stays
+    expect(swapOA("San", words)).toBeNull(); // capitalised: San Jose stays
     expect(swapOA("Capitol", words)).toBeNull();
     expect(swapOA("doy", words)).toBeNull(); // too short to tell
     expect(swapOA("gave", words)).toBeNull(); // a word stays
@@ -119,11 +118,11 @@ describe("dictionary", () => {
   });
 
   it("reads Roman numeral III misread as Ill after a capitalised name", () => {
-    expect(romanThree("Ill", "Alexandre")).toBe("III");
+    expect(romanThree("Ill", "Edward")).toBe("III");
     expect(romanThree("Ill,", "Henry")).toBe("III,");
     expect(romanThree("Ill", "Yes.")).toBeNull(); // sentence start: not Roman numeral
     expect(romanThree("Ill", "feel")).toBeNull(); // after lowercase word
-    expect(romanThree("ill", "Alexandre")).toBeNull();
+    expect(romanThree("ill", "Edward")).toBeNull();
     expect(romanThree("Ill", "")).toBeNull();
   });
 
@@ -294,7 +293,7 @@ describe("barAsI", () => {
 
 describe("misreads next to a reported word", () => {
   it("slanted I and ! read as a slash", () => {
-    expect(slantAsSlash("FINN/", "ON", undefined)).toBe("FINN!");
+    expect(slantAsSlash("TIME/", "ON", undefined)).toBe("TIME!");
     expect(slantAsSlash("/", undefined, "do")).toBe("I");
     expect(slantAsSlash("/", "not.", "do")).toBe("I");
     expect(slantAsSlash("/", "and", "do")).toBeNull(); // mid-sentence: a stroke, not a word
@@ -304,11 +303,11 @@ describe("misreads next to a reported word", () => {
   });
 
   it(`"I'll" read "Ill" at the start of a sentence`, () => {
-    expect(illAsIll("Ill", "Yes.", "cooperate.")).toBe("I'll");
+    expect(illAsIll("Ill", "Yes.", "help.")).toBe("I'll");
     expect(illAsIll("Ill", undefined, "go")).toBe("I'll");
-    expect(illAsIll("Ill", "Alexandre", "is")).toBeNull(); // the numeral III after a name: romanThree
+    expect(illAsIll("Ill", "Henry", "is")).toBeNull(); // the numeral III after a name: romanThree
     expect(illAsIll("ill", "feel", "today")).toBeNull();
-    expect(illAsIll("Ill", "Yes.", "Finn")).toBeNull();
+    expect(illAsIll("Ill", "Yes.", "Sam")).toBeNull();
   });
 
   it(`"so" read "50" by some reads and "$0" by another`, () => {

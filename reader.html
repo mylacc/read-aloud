@@ -3,9 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#fbf7ee" />
     <title>Read Aloud</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e8892b'/%3E%3Cpath d='M7 9c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1z' fill='%23fff'/%3E%3C/svg%3E" />
   </head>
   <body>
@@ -31,12 +34,17 @@
         </div>
       </header>
       <input id="snap-input" type="file" accept="image/*" capture="environment" hidden />
+      <p id="offline-banner" class="offline-banner" role="status" hidden></p>
       <p class="snap-hint">Reading on a Kindle or a paper book? Tap <b>Snap a page</b>, take a photo of the page, then tap any word in the photo to hear it.</p>
       <div id="library-empty" class="empty" hidden>
         <p>No books yet. Use <a href="./">Make a book</a> to turn page images, a comic, or a DRM-free EPUB into a book, then press <b>Read aloud</b>.</p>
         <p class="empty-actions"><button id="sample-book-btn" type="button" class="btn primary">Try a sample story</button></p>
       </div>
       <ul id="library-list" class="library"></ul>
+      <details id="finished-shelf" class="finished-shelf" hidden>
+        <summary>Finished books (<span id="finished-count">0</span>)</summary>
+        <ul id="finished-list" class="library"></ul>
+      </details>
       <footer class="grownups-foot">
         <button id="grownups-btn" type="button" class="btn grownups-btn">Grown-ups (press and hold)</button>
         <div id="grownups" class="grownups" hidden>
@@ -81,6 +89,7 @@
           </span>
         </label>
         <label class="check"><input id="spacing" type="checkbox" /> Extra letter and line spacing</label>
+        <label id="reading-ruler-row" class="check"><input id="reading-ruler" type="checkbox" /> Reading ruler (highlight the line you are reading)</label>
         <label class="check"><input id="slow-repeat" type="checkbox" /> Second tap on a word says it slower</label>
         <button id="test-voice" type="button" class="btn">Test voice</button>
         <button id="grownup-settings-btn" type="button" class="btn edit-words">🔒 Grown-up settings (press and hold)</button>
@@ -122,10 +131,38 @@
                 <p class="help">Only words made entirely of ticked patterns get hints; any other word is said straight away, as are names and red words. Ticking a heading ticks everything under it. ▶ plays a pattern's sound.</p>
                 <p class="help"><a class="btn" href="./sounds.html" target="_blank" rel="noopener">Sound-it-out tester</a> Hear all 47 sounds inside 21 common words, or try any word with your ticked patterns.</p>
                 <p id="hint-voices" class="help" hidden><span class="btn hint-hear person" aria-hidden="true">▶</span> a person's recording &nbsp; <span class="btn hint-hear standin" aria-hidden="true">▶</span> a computer-made stand-in</p>
+                <div class="hint-bulk">
+                  <button id="hint-select-all" type="button" class="btn">Select all</button>
+                  <button id="hint-deselect-all" type="button" class="btn">Deselect all</button>
+                </div>
                 <div id="hint-patterns" class="hint-patterns"></div>
               </details>
               <p id="hint-note" class="help" hidden></p>
             </div>
+          </fieldset>
+          <fieldset id="pron-settings" class="tap-voice pron-settings">
+            <legend>Custom pronunciations &amp; names</legend>
+            <div id="last-word-actions" class="last-word-actions" hidden>
+              <span id="last-word-label" class="help"></span>
+              <div class="pron-form-btns">
+                <button id="last-word-name" type="button" class="btn">+ Mark as name</button>
+                <button id="last-word-pron" type="button" class="btn">Set pronunciation</button>
+              </div>
+            </div>
+            <details id="pron-details">
+              <summary>Word pronunciations (<span id="pron-count">0</span>)</summary>
+              <p class="help">Fix how the computer voice says tricky words or character names across every book (for example, quinoa → Keen-wah). Saved on every device.</p>
+              <div class="pron-form">
+                <label for="pron-word">Word<input id="pron-word" type="text" autocomplete="off" autocapitalize="none" placeholder="quinoa" /></label>
+                <label for="pron-say">Say as<input id="pron-say" type="text" autocomplete="off" placeholder="Keen-wah" /></label>
+                <div class="pron-form-btns">
+                  <button id="pron-test" type="button" class="btn">▶ Test</button>
+                  <button id="pron-add" type="button" class="btn primary">Add</button>
+                </div>
+              </div>
+              <ul id="pron-list" class="pron-list"></ul>
+              <p id="pron-note" class="help" hidden></p>
+            </details>
           </fieldset>
         </div>
         <button id="edit-words" type="button" class="btn edit-words" hidden>✏️ Fix words (press and hold)</button>
@@ -206,6 +243,12 @@
       </form>
     </dialog>
     <div id="busy" class="busy" hidden><div class="busy-card"><div class="spinner"></div><p id="busy-text">Reading the page…</p></div></div>
+
+    <div id="voice-trouble" class="voice-trouble" role="alert" hidden>
+      <span>🔇 The computer voice stopped talking.</span>
+      <button id="voice-trouble-reload" type="button" class="btn">Reload the page</button>
+      <button id="voice-trouble-close" type="button" class="btn" aria-label="Close">✕</button>
+    </div>
 
     <script type="module" src="/src/reader.ts"></script>
   </body>

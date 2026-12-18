@@ -214,9 +214,9 @@ describe("findBullets", () => {
     const m = blank(400, 100);
     fill(m, 40, 26, 48, 34); // a dot, centred on a 16px line at y 22-38
     fill(m, 72, 22, 140, 38); // the text
-    const folded = line([word("$89,000", 40, 22, 100, 16, 2)]);
+    const folded = line([word("$12,500", 40, 22, 100, 16, 2)]);
     const [l] = findBullets(m, [folded], 16);
-    expect(l.words.map((w) => w.text)).toEqual(["•", "$89,000"]);
+    expect(l.words.map((w) => w.text)).toEqual(["•", "$12,500"]);
     expect(l.words[1].x0).toBe(72);
     // A plain line has none.
     const plain = blank(400, 100);
@@ -226,15 +226,15 @@ describe("findBullets", () => {
 });
 
 describe("joinWrapped", () => {
-  const isWord = (w: string) => ["effective", "rate", "assessment", "jane", "and"].includes(w.toLowerCase());
+  const isWord = (w: string) => ["average", "cost", "assessment", "jane", "and"].includes(w.toLowerCase());
   it("joins a number or word a narrow cell broke without a hyphen", () => {
-    expect(joinWrapped("$38,08", "6", isWord)).toBe("$38,086");
-    expect(joinWrapped("Effectiv", "e Rate", isWord)).toBe("Effective Rate");
+    expect(joinWrapped("$12,34", "5", isWord)).toBe("$12,345");
+    expect(joinWrapped("Averag", "e Cost", isWord)).toBe("Average Cost");
     expect(joinWrapped("Assessmen", "t", isWord)).toBe("Assessment");
   });
   it("keeps the space between whole words and whole numbers", () => {
     expect(joinWrapped("Joe and", "Jane", isWord)).toBe("Joe and Jane");
-    expect(joinWrapped("$34,700", "2025", isWord)).toBe("$34,700 2025");
+    expect(joinWrapped("$15,000", "2025", isWord)).toBe("$15,000 2025");
   });
 });
 

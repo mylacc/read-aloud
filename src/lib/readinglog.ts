@@ -75,14 +75,18 @@ export function normalizeWord(word: string): string {
 
 // ---------- demo mode (per device) ----------
 
-const DEMO_KEY = "ebooks.demoMode";
+const DEMO_KEY = "read-aloud.demoMode";
 
-export function deviceName(nav: Pick<Navigator, "userAgent" | "maxTouchPoints"> = navigator): string {
+export function deviceName(
+  nav: Pick<Navigator, "userAgent" | "maxTouchPoints"> & { userAgentData?: { platform?: string } } = navigator,
+): string {
   const ua = nav.userAgent;
+  const platform = nav.userAgentData?.platform ?? "";
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1)) return "iPad";
   if (/iPhone/.test(ua)) return "iPhone";
   if (/Silk|\bKF[A-Z]{2,4}\b/.test(ua)) return "Fire tablet";
   if (/Android/.test(ua)) return "Android";
+  if (/Android/i.test(platform) || (/Linux/.test(ua) && nav.maxTouchPoints > 1)) return "Android tablet";
   if (/Macintosh/.test(ua)) return "Mac";
   if (/Windows/.test(ua)) return "Windows";
   if (/CrOS/.test(ua)) return "Chromebook";
@@ -90,7 +94,7 @@ export function deviceName(nav: Pick<Navigator, "userAgent" | "maxTouchPoints"> 
   return "Other";
 }
 
-const TAG_KEY = "ebooks.deviceTag";
+const TAG_KEY = "read-aloud.deviceTag";
 
 /** A short random tag kept by this browser, so two Android tablets show up as two devices. */
 export function deviceTag(): string {
@@ -138,7 +142,7 @@ export function setDemo(on: boolean): void {
 
 // ---------- queue ----------
 
-const QUEUE_KEY = "ebooks.readingLog.queue";
+const QUEUE_KEY = "read-aloud.readingLog.queue";
 const MAX_QUEUE = 20000;
 const BATCH = 500;
 

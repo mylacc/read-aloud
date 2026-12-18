@@ -31,7 +31,7 @@ interface Settings {
   apiKey?: string;
 }
 
-const SETTINGS_KEY = "ebooks.settings.v1";
+const SETTINGS_KEY = "read-aloud.settings.v1";
 
 function loadSettings(): Settings {
   const defaults: Settings = {
@@ -482,7 +482,7 @@ function textWithFigures(text: string): Pick<Book, "text" | "figures"> {
   return figures.length ? { text, figures } : { text };
 }
 
-// For joining a table cell cut by a page break ("Effectiv" + "e Rate"); text builds without it until it loads.
+// For joining a table cell cut by a page break ("Averag" + "e Cost"); text builds without it until it loads.
 let isWord: IsWord | undefined;
 void loadDictionary().then((f) => (isWord = f));
 
@@ -847,7 +847,7 @@ function refreshVisionStatus(connectedUrl: string | null): void {
     ? `Local Apple Vision helper connected (${connectedUrl}) — active for comic pages.`
     : targetUrl
       ? `Apple Vision helper not detected at ${targetUrl} — run npm run vision:serve on your Mac for best comic accuracy.`
-      : "Apple Vision helper disabled in browser settings (localStorage ebooks-vision-url = off).";
+      : "Apple Vision helper disabled in browser settings (localStorage read-aloud-vision-url = off).";
 }
 
 async function probeVisionBadge(): Promise<void> {

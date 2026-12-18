@@ -11,6 +11,7 @@ import { DEFAULT_PROFILE, explainPlan, glowsFirst, HintLadder, LADDER_WINDOW_MS,
 import { cleanProfile, tickPatterns } from "../../src/lib/hintprofile";
 import { hintEpisodes, hintStats, lessonsToRepeat, misclickSplit, redMisclicksHigh, saidOutright, solvedShare } from "../../src/lib/hintstats";
 import { findMisclicks } from "../../src/lib/misclicks";
+import { buildMarksCard } from "../../src/lib/markcard";
 import { cardWords, isRedWord, markWord, PATTERNS, PronDict, SOUNDS, soundOut, studyWord } from "../../src/lib/phonics";
 import { schedule } from "../../src/lib/phonograms";
 import { ReadingSession, recentEvents, type ReadingEvent } from "../../src/lib/readinglog";
@@ -68,6 +69,44 @@ describe("sound-it-out hints: spelling lined up with a pronunciation dictionary"
     expect(syllables("sandwich")).toBe("sand·wich");
     expect(syllables("safely")).toBe("safe·ly");
     expect(syllables("night")).toBe("night");
+    // Unstressed short vowels stay closed, doubled consonants before another consonant stay intact, and silent-t C+le splits cleanly.
+    expect(syllables("dislike")).toBe("dis·like");
+    expect(syllables("without")).toBe("with·out");
+    expect(syllables("display")).toBe("dis·play");
+    expect(syllables("discuss")).toBe("dis·cuss");
+    expect(syllables("classroom")).toBe("class·room");
+    expect(syllables("classmate")).toBe("class·mate");
+    expect(syllables("castle")).toBe("cas·tle");
+    expect(syllables("whistle")).toBe("whis·tle");
+    expect(syllables("triple")).toBe("tri·ple");
+  });
+
+  it("decodes expanded OG phonograms, contractions, and hyphenated compounds while keeping true red words", () => {
+    expect(patterns("put")).toContain("u-oo");
+    expect(patterns("full")).toContain("u-oo");
+    expect(patterns("great")).toContain("ea-long-a");
+    expect(patterns("break")).toContain("ea-long-a");
+    expect(patterns("touch")).toContain("ou-other");
+    expect(patterns("soup")).toContain("ou-other");
+    expect(patterns("soul")).toContain("ou-other");
+    expect(patterns("four")).toContain("or");
+    expect(patterns("chef")).toContain("ch-sh");
+    expect(patterns("parachute")).toContain("ch-sh");
+    for (const w of ["rhyme", "doubt", "debt", "castle", "whistle", "listen", "often", "half", "calm", "autumn", "hour", "honor", "sword", "whole", "sign", "climb"]) {
+      expect(patterns(w), w).toContain("silent");
+    }
+    for (const w of ["don't", "won't", "isn't", "didn't", "haven't"]) {
+      expect(patterns(w), w).toContain("apos");
+    }
+    // True OG red words stay red.
+    for (const w of ["you", "could", "would", "should", "who", "said", "the"]) {
+      expect(isRedWord(w, dict), w).toBe(true);
+    }
+    // Hyphenated compounds join their decodable parts cleanly.
+    const wellKnown = studyWord("well-known", dict).sounded!;
+    expect(wellKnown.word).toBe("well-known");
+    expect(wellKnown.syllables.map((sy) => wellKnown.word.slice(sy.from, sy.to))).toEqual(["well-", "known"]);
+    expect(studyWord("half-sister", dict).sounded?.patterns).toContain("silent");
   });
 
   it("works for words no one listed by hand: most of the dictionary sounds out, the same way every time", () => {
@@ -137,6 +176,32 @@ describe("sound-it-out hints: what a teacher writes under the word", () => {
     expect(marks("table").types).toEqual(["open", "cle"]);
     expect(marks("rabbit").types).toEqual(["closed", "closed"]);
     expect(marks("station").types).toEqual(["open", "ending"]);
+    // Edge cases: y_e silent-e, w+ar r-controlled, heart r-controlled, and non-suffix -ed words.
+    expect(marks("type").types).toEqual(["silent-e"]);
+    expect(marks("style").types).toEqual(["silent-e"]);
+    expect(marks("rhyme").types).toEqual(["silent-e"]);
+    expect(marks("warm").types).toEqual(["r"]);
+    expect(marks("heart").types).toEqual(["r"]);
+    expect(shape("heart")).toBe("CVC");
+    expect(marks("hundred").types).toEqual(["closed", "closed"]);
+    expect(marks("wicked").types).toEqual(["closed", "closed"]);
+    expect(marks("sacred").types).toEqual(["open", "closed"]);
+    expect(marks("landed").types).toEqual(["closed", "ending"]);
+    expect(marks("didn't").types).toEqual(["closed", "ending"]);
+  });
+
+  it("records schwa vowel positions separately and renders them on the OG card", () => {
+    expect(marks("rabbit").schwas).toEqual([4]);
+    expect(marks("lemon").schwas).toEqual([3]);
+    expect(marks("cat").schwas).toEqual([]);
+    const card = buildMarksCard("rabbit", studyWord("rabbit", dict).sounded!, "og", { inline: true });
+    expect(card.element.classList.contains("inline")).toBe(true);
+    expect(card.element.querySelectorAll(".cv-l.schwa").length).toBe(1);
+    const cake = studyWord("cake", dict).sounded!;
+    const cakeCard = buildMarksCard("cake", cake, "og", { inline: true });
+    cakeCard.mark(cake.chunks[1].spans);
+    const litLetters = [...cakeCard.element.querySelectorAll(".cv-cell.on .cv-l")].map((n) => n.textContent);
+    expect(litLetters).toEqual(["a", "e"]);
   });
 
   it("marks a single vowel short or long, and leaves teams, weak vowels and y alone", () => {
@@ -195,6 +260,11 @@ describe("sound-it-out hints: the card's wording can be Orton-Gillingham, animal
     expect(m("pink").glued).toEqual([[1, 4]]);
     expect(m("ball").glued).toEqual([[1, 4]]);
     expect(m("ham").glued).toEqual([[1, 3]]);
+    expect(m("kind").glued).toEqual([[1, 4]]);
+    expect(m("child").glued).toEqual([[2, 5]]);
+    expect(m("cold").glued).toEqual([[1, 4]]);
+    expect(m("bolt").glued).toEqual([[1, 4]]);
+    expect(m("most").glued).toEqual([[1, 4]]);
     expect(m("cat").glued).toEqual([]);
     expect(cleanProfile({ terms: "wilson" }).terms).toBe("wilson");
     expect(cleanProfile({ terms: "klingon" }).terms).toBe("og");
@@ -256,9 +326,9 @@ describe("sound-it-out hints: the ladder", () => {
     expect(said(plan("r2d2"))).toEqual([["word"], "unmapped"]);
     // Said two ways: the page can't tell which.
     expect(said(plan("read"))).toEqual([["word"], "ambiguous"]);
-    // With nothing ticked, every word is said: switching hints on changes nothing until patterns are ticked.
+    // With everything deselected, every word is said; by default all patterns start ticked on.
     expect(plan("cat", []).steps).toEqual(["word"]);
-    expect(DEFAULT_PROFILE.known).toEqual([]);
+    expect(DEFAULT_PROFILE.known).toEqual(ALL);
   });
 
   it(`Why wasn't the word "animal's" sounded out: grown-ups are told which unticked patterns a said word needs`, () => {
@@ -337,14 +407,19 @@ describe("sound-it-out hints: the ladder", () => {
     // One pattern on its own still ticks alone.
     expect(tickPatterns(["cons"], { pattern: "igh" }, true)).toEqual(["cons", "igh"]);
     expect(tickPatterns(["cons", "igh"], { pattern: "igh" }, false)).toEqual(["cons"]);
+    // Select all / deselect all toggle the entire checklist cleanly.
+    expect(tickPatterns([], { all: true }, true)).toEqual(ALL);
+    expect(tickPatterns(ALL, { all: true }, false)).toEqual([]);
     // Every category has patterns to tick.
     for (const group of new Set(PATTERNS.map((p) => p.group))) expect(tickPatterns([], { group }, true).length, group).toBeGreaterThan(0);
   });
 
   it("grown-up settings survive a round trip, and junk in them is dropped", () => {
     expect(cleanProfile({ known: ["cons", "igh", "nope", 5, "cons"], maxSteps: 1, glowFirst: true, marks: false, updated: 7 })).toEqual({ known: ["cons", "igh"], maxSteps: 1, glowFirst: true, marks: false, terms: "og", updated: 7 });
-    // The Cs and Vs are shown unless a grown-up switches them off.
-    expect(cleanProfile("garbage")).toEqual({ known: [], maxSteps: 2, glowFirst: false, marks: true, terms: "og", updated: 0 });
+    // All patterns and the Cs and Vs default on unless a grown-up switches them off.
+    expect(cleanProfile("garbage")).toEqual({ known: ALL, maxSteps: 2, glowFirst: false, marks: true, terms: "og", updated: 0 });
+    // An explicit Deselect all ([]) is preserved.
+    expect(cleanProfile({ known: [], updated: 10 }).known).toEqual([]);
   });
 });
 

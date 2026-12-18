@@ -28,8 +28,8 @@ export interface PinState {
   where: "server" | "device";
 }
 
-const KEY = "ebooks.grownupPin";
-const TRIES_KEY = "ebooks.grownupPinTries";
+const KEY = "read-aloud.grownupPin";
+const TRIES_KEY = "read-aloud.grownupPinTries";
 const API = "/api/grownup-pin";
 
 /** Wrong tries in a row before guessing has to wait, and for how long. */

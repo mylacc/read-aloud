@@ -540,7 +540,7 @@ export function findFigures(m: InkMap, words: WordBox[], lineH: number, exclude:
     const x1 = Math.min(w - 1, Math.ceil(b.x1 + pad));
     for (let y = Math.max(0, Math.floor(b.y0 - pad)); y <= Math.min(h - 1, Math.ceil(b.y1 + pad)); y++) masked.fill(1, y * w + x0, y * w + x1 + 1);
   };
-  // Tesseract can be unsure of words it read right ("$89,000" at 2% on a dark
+  // Tesseract can be unsure of words it read right ("$12,500" at 2% on a dark
   // page), so a word that reads as a word or a number counts as text too.
   const textWords = words.filter((t) => (t.confidence >= 40 || looksLikeText?.(t)) && t.y1 - t.y0 <= 3 * lineH);
   for (const t of textWords) mask(t, 2);
@@ -663,15 +663,15 @@ export function withoutRegions(lines: LineBox[], regions: Box[]): LineBox[] {
 
 /**
  * Join two pieces of one table cell that a line or page break split. A
- * narrow cell can break a number ("$22,85" / "4") or a word ("Effectiv" /
- * "e Rate") without a hyphen; those join without a space, anything else
+ * narrow cell can break a number ("$12,34" / "5") or a word ("Averag" /
+ * "e Cost") without a hyphen; those join without a space, anything else
  * with one.
  */
 export function joinWrapped(a: string, b: string, isWord?: (w: string) => boolean): string {
   a = a.trimEnd();
   b = b.trimStart();
   if (!a || !b) return a + b;
-  // A thousands group cut short ("22,85" + "4") is one number.
+  // A thousands group cut short ("12,34" + "5") is one number.
   if (/\d,\d{0,2}$/.test(a) && /^\d/.test(b)) return a + b;
   const last = a.match(/(\p{L}+)$/u)?.[1];
   const next = b.match(/^(\p{L}+)/u)?.[1];
@@ -697,7 +697,7 @@ export function findBullets(m: InkMap, lines: LineBox[], lineH: number): LineBox
     const y0 = Math.max(0, Math.round(l.y0 - 0.2 * h));
     const y1 = Math.min(m.h - 1, Math.round(l.y1 + 0.2 * h));
     // From well left of the line to the end of its first word: Tesseract
-    // sometimes folds the dot into the first word ("$89,000" read from "•  $89,000").
+    // sometimes folds the dot into the first word ("$12,500" read from "•  $12,500").
     const x0 = Math.max(0, Math.round(l.x0 - 4 * lineH));
     const x1 = Math.min(m.w - 1, Math.round(first.x1));
     const col = (x: number) => {

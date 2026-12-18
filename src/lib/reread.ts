@@ -18,7 +18,7 @@
  *   or fewer letters, however confidently ("QUEST/ON" for "QUESTION"). A saved
  *   non-word gets no such help, so an old misread ("INY" for "IN") is replaced.
  */
-import { trimWordOverlaps, unionBox, type Bubble, type WordBox } from "./bubbles";
+import { bubbleEdgeScraps, trimWordOverlaps, unionBox, type Bubble, type WordBox } from "./bubbles";
 import type { PageCoverage } from "./coverage";
 import { digitsAsLetters, ellAsI, phrasePForD, rareRForA, swapCE, swapHN, swapOA, swapRA, swapRNM, type IsWord } from "./dictionary";
 
@@ -74,7 +74,7 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
   const lostLetters = (s: WordBox, w: WordBox) =>
     letters(s.text).length > letters(w.text).length && letters(s.text).includes(letters(w.text)) && !(letters(w.text) === "I" && iWide(s)) && !besideIt(s, w);
   // A saved word read unsurely, in the very box of a much surer new word, and too narrow for its
-  // letters, gives way: "BO" at 57 in the box of a "B" at 90 ("MR. B").
+  // letters, gives way: "BO" at 57 in the box of a "B" at 90 ("MR. B.").
   const crammed = (s: WordBox, w: WordBox) =>
     s.confidence < 60 && w.confidence >= s.confidence + 25 && iou(s, w) >= 0.9 && s.x1 - s.x0 < 0.7 * letters(s.text).length * (s.y1 - s.y0);
   // Unless the letters it lacks are the new word beside it: a saved "ANEW" over a new "NEW" with
@@ -163,6 +163,9 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
     // Or all but a letter or two of it: "arideon" over a saved "ride" "on".
     const spelt = under.map((u) => lower(u.text)).join("");
     if (under.length < 2 || !under.every((u) => known(u.text)) || !inOrder(lower(w.text), spelt) || lower(w.text).length - spelt.length > 2) continue;
+    // Not a name read whole and sure, in plain letters, over an old split into a rare word.
+    const plain = /^\p{L}+$/u.test(w.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ""));
+    if (w.confidence >= 95 && plain && common?.size && under.some((u) => !common.has(lower(u.text)))) continue;
     replaced.set(
       w,
       under.map((u) => ({ ...u })),
@@ -218,8 +221,8 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
     const there = savedWords.filter((o) => samePlace(o, w)).sort((a, b) => iou(b, w) - iou(a, w));
     return there[0]?.text === w.text && !there.some((o) => iou(o, w) >= 0.5 && o.confidence > there[0].confidence + 30);
   };
-  // A saved word the new one is the mending of, in lettering whose A reads as R ("BRRGRIN" for
-  // "BARGAIN", "RASHES" for "ASHES" in Stylized's balloons): the old read lacked the
+  // A saved word the new one is the mending of, in stylized A-as-R lettering ("BRRGRIN" for
+  // "BARGAIN", "RASHES" for "ASHES"): the old read lacked the
   // mending, so the new word wins whatever the confidences.
   const mendedFrom = (w: WordBox) =>
     savedWords.some((s) => samePlace(w, s) && [swapRA(s.text, isWord), rareRForA(s.text)].some((t) => t !== null && lower(t) === lower(w.text) && lower(t) !== lower(s.text)));
@@ -249,7 +252,7 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
             (lostLetters(s, w) || (!known(w.text) && (w.confidence < 80 || !nameLike(s, w))) || (!spansMultiple(s, w) && keepRealWord(s, w))),
         ));
   // A saved word joined by dashes or dots, whose letters the new read has in order with two or more
-  // it lost: "N.Y.--GAVIN'S" over a saved "Y.--GAV". The new read is the fuller one.
+  // it lost: "U.S.--PARK'S" over a saved "S.--PAR". The new read is the fuller one.
   const longerCompound = (s: WordBox, w: WordBox) =>
     /\p{L}[-.–—]+\p{L}/u.test(s.text) && lower(w.text).length >= lower(s.text).length + 2 && inOrder(lower(w.text), lower(s.text)) && /[-.–—]/.test(w.text);
   const bubbles: WordBox[][] = fresh
@@ -270,10 +273,13 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
   // ("mueh", "sorry...l"): better kept than a gap in the sentence.
   // Except on a page lettered in capitals, a non-word in small letters: the new read drops such
   // scraps too, and an old read's misread of a mark or of small lettering stayed for good
-  // ("=yarm—" for a whispered "~yawn~", which today's read leaves unread).
+  // (e.g. a whispered sound effect misread as symbols, which today's read leaves unread).
   const pageLetters = letters(savedWords.map((w) => w.text).join(""));
   const capsPage = pageLetters.length > 20 && pageLetters.replace(/[^\p{Lu}]/gu, "").length / pageLetters.length > 0.75;
-  const smallScrap = (w: WordBox) => capsPage && !isWord(w.text) && !/\p{Lu}/u.test(w.text);
+  // Also drop a real word in small letters read under 50 on a caps page (whisper marks misread).
+  // Keep sound words inside their marks ("—groan—") however unsurely read.
+  const soundMarks = (t: string) => /^[~—–*-]|[~—–*-]$/u.test(t);
+  const smallScrap = (w: WordBox) => capsPage && !/\p{Lu}/u.test(w.text) && (!isWord(w.text) || (w.confidence < 50 && !soundMarks(w.text)));
   // Bigger lettering than the page's own is art, unless it is a real word of three letters or more
   // read with some confidence: a shouted "MOM!", a tall "That's", the
   // author's name on the cover. A page-tall "A" is still art.
@@ -305,9 +311,7 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
       const pieceOf = cover(f, sw) >= 0.8 * area(sw) && lower(f.text).includes(lower(sw.text));
       // On a page lettered in capitals, a saved word of two letters or more glued to the saved copy
       // of the new word on its line, and half under the new word's box, was a piece of that word the
-      // old read split off: "I'M" of "RIGHT, I'M MOM." for the "M" of "MOM.". (Not a
-      // lone "A" or "I", a word however tight: "WITH A LANTERN"; nor beside a box
-      // reaching over other lines: "FATHER." by a tall "HENDRIK".)
+      // old read split off. (Not a lone "A" or "I", nor beside a box reaching over other lines.)
       const gluedTo = (o: WordBox) => letters(sw.text).length >= 2 && level(o, sw) && Math.max(o.x0 - sw.x1, sw.x0 - o.x1) <= 0.15 * (sw.y1 - sw.y0);
       const glued = capsPage && !!own && own !== sw && own.text === f.text && gluedTo(own) && cover(f, sw) >= 0.5 * area(sw);
       return !own || own === sw || (own.text === sw.text && samePlace(own, sw)) || !known(sw.text) || cover(own, sw) >= 0.8 * area(sw) || pieceOf || glued;
@@ -319,9 +323,8 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
   const alone = (sw: WordBox) => saved.some((b) => b.words.length === 1 && b.words[0] === sw);
   const seenAsArt = (sw: WordBox) => art.some((a) => (lower(a.text) === lower(sw.text) || alone(sw)) && samePlace(a, sw));
   // A saved bubble that is one word, no everyday word, of two letters or with a digit among its
-  // letters, where the new read finds nothing at all, was art: "AD" on a rock texture, "LA" in a
-  // fence, "2AKKE". ("NO!" or "OH" alone stay, and so does a
-  // sound read unsurely: "NUZZL" at 48 for NUZZLE.)
+  // letters, where the new read finds nothing at all, was art ("AD", "LA", "2AKKE").
+  // ("NO!" or "OH" alone stay, and so does an unsure sound word.)
   const loneScrap = (w: WordBox) => {
     const b = saved.find((sb) => sb.words.includes(w))!;
     return (
@@ -349,7 +352,21 @@ export function mergeReread(saved: Bubble[], fresh: Bubble[], isWord: IsWord = (
       !allFresh.some((f) => cover(f, near) > 0)
     );
   };
-  const keep = savedWords.filter((w) => handFixed(w) || (wordLike(w) && !readAgain(w) && !seenAsArt(w) && !loneScrap(w) && !tallLone(w)));
+  // A bubble's tail or outline the old read took for a short word at the bubble's start or end,
+  // by the same rule the new read drops them by.
+  const edgeScraps = new Set(capsPage ? saved.flatMap((b) => bubbleEdgeScraps(b.words)) : []);
+  // A saved bubble of one or two short words, all of them unsure, with nothing new anywhere near:
+  // art read as letters. A word asking, calling out or ending a sentence stays.
+  const unsureLone = (w: WordBox) => {
+    const b = saved.find((sb) => sb.words.includes(w))!;
+    if (!capsPage || b.words.length > 2) return false;
+    if (!b.words.every((o) => o.confidence < 80 && letters(o.text).length <= 4 && !/[?!\d]|\.$/.test(o.text) && !soundMarks(o.text))) return false;
+    const box = unionBox(b.words);
+    const h = Math.max(...b.words.map((o) => o.y1 - o.y0));
+    const near = { ...box, x0: box.x0 - 2 * h, y0: box.y0 - 2 * h, x1: box.x1 + 2 * h, y1: box.y1 + 2 * h, text: "", confidence: 0 };
+    return !allFresh.some((f) => cover(f, near) > 0);
+  };
+  const keep = savedWords.filter((w) => handFixed(w) || (wordLike(w) && !readAgain(w) && !seenAsArt(w) && !loneScrap(w) && !tallLone(w) && !edgeScraps.has(w) && !unsureLone(w)));
   // Only a bubble that takes a saved word back is put in reading order again; the others keep
   // the new read's own order (a word box a little taller than its line must not jump ahead:
   // "Owen the one was").

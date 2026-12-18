@@ -18,6 +18,8 @@ describe("devices", () => {
     expect(deviceName({ userAgent: "Mozilla/5.0 (Linux; Android 11; KFTRWI) AppleWebKit Silk/120", maxTouchPoints: 5 })).toBe("Fire tablet");
     expect(deviceName({ userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)", maxTouchPoints: 0 })).toBe("Chromebook");
     expect(deviceName({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 0 })).toBe("Linux");
+    expect(deviceName({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0", maxTouchPoints: 5 })).toBe("Android tablet");
+    expect(deviceName({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", maxTouchPoints: 0, userAgentData: { platform: "Android" } })).toBe("Android tablet");
     expect(deviceName({ userAgent: "Mozilla/5.0 (Linux; Android 14; K)", maxTouchPoints: 5 })).toBe("Android");
   });
 });

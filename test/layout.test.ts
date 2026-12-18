@@ -31,17 +31,17 @@ describe("linesToText", () => {
 describe("lists", () => {
   it("keeps one item per line, with an item's wrapped lines under it", () => {
     const text = linesToText([
-      line("Covered taxpayers cannot deduct above these thresholds:", 0, 100, 700),
-      line("• $89,000 for single filers", 1, 160, 500),
-      line("• $146,000 for married filing jointly, a figure that adjusts", 2, 160, 900),
-      line("every year with inflation", 3, 200, 500),
-      line("However, many people can still contribute to a Roth.", 4, 140, 900),
+      line("The club offers two annual pass levels:", 0, 100, 700),
+      line("• $120 for individual members", 1, 160, 500),
+      line("• $240 for family memberships, a price that updates", 2, 160, 900),
+      line("every spring with new seasons", 3, 200, 500),
+      line("However, visitors can still buy a day pass.", 4, 140, 900),
       line("This line goes on in the same paragraph.", 5, 100, 700),
     ]);
     expect(text).toBe(
-      "Covered taxpayers cannot deduct above these thresholds:\n\n" +
-        "• $89,000 for single filers\n• $146,000 for married filing jointly, a figure that adjusts\nevery year with inflation\n\n" +
-        "However, many people can still contribute to a Roth.\nThis line goes on in the same paragraph.",
+      "The club offers two annual pass levels:\n\n" +
+        "• $120 for individual members\n• $240 for family memberships, a price that updates\nevery spring with new seasons\n\n" +
+        "However, visitors can still buy a day pass.\nThis line goes on in the same paragraph.",
     );
   });
 

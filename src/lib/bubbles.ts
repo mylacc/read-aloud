@@ -60,7 +60,7 @@ export function plausibleBox(w: WordBox): boolean {
 
 /**
  * A bold capital I, its serifs read as a T beside it: "IT" or "TI" in a box too narrow for two
- * letters ("ABOUT A YEAR, IT THINK": the box was 6 px wide and 12 tall).
+ * letters (e.g. "I THINK" read "IT THINK" with a 6 px wide, 12 px tall box).
  */
 export function narrowAsI(w: WordBox): string | null {
   const m = w.text.match(/^([^\p{L}\p{N}]*)(IT|TI)([^\p{L}\p{N}]*)$/u);
@@ -95,8 +95,7 @@ export function groupBubbles(lines: LineBox[]): Bubble[] {
   });
   // Lines top to bottom by where most of their words sit, not by the line's top edge: one
   // word with a tall box (a stray bar off the bubble's outline, a box reaching up into the
-  // line above) lifts that edge, and its whole line would be read a line too early
-  // ("five bright lanterns. Only I Nora is one of the guides...").
+  // line above) lifts that edge, and its whole line would be read a line too early.
   const middle = (l: LineBox) => {
     const c = l.words.map((w) => (w.y0 + w.y1) / 2).sort((a, b) => a - b);
     return c.length % 2 ? c[c.length >> 1] : (c[c.length / 2 - 1] + c[c.length / 2]) / 2;
@@ -139,14 +138,13 @@ export function bubbleText(b: Bubble): string {
  * Not where words on the lines just above and just below both run across the gap's middle: two
  * bubbles have a gutter between them all the way down (touching bubbles can share a line above
  * or below, so one side isn't enough), and that is lettering inside one bubble whose gap held a
- * word nobody could read ("TRAIN IS ~yawn~ ALREADY / GONE.", its
- * small whispered "yawn" unread: cut there, "GONE." under the gap joined neither half and
- * became a bubble of its own, read after the bubble beside it).
+ * word nobody could read (e.g. a small unread interjection leaving a wide horizontal gap
+ * mid-line, so a centered word below the gap would join neither half and become a separate bubble).
  */
 export function splitLinesAtGaps(lines: LineBox[], columns = true): LineBox[] {
   const out: LineBox[] = [];
   const all = lines.flatMap((l) => l.words);
-  // Two bubbles side by side read as one block ("EVEN ARTHUR | MARCUS CALLED HIM" line after line)
+  // Two bubbles side by side read as one block (adjacent columns line after line)
   // leave a gap between their columns on line after line, too narrow for the cut above
   // when the bubbles touch: a gap of nearly two letters' height or more that the next or previous line has
   // too, at the same place, is a gutter between columns. A gap inside one bubble's lettering is a
@@ -159,8 +157,8 @@ export function splitLinesAtGaps(lines: LineBox[], columns = true): LineBox[] {
   };
   const lineGaps = new Map(lines.map((l) => [l, gapsOf(l, 1.8)]));
   // Narrower gaps (a letter and a half) count only when two more lines nearby have one at the same
-  // place: three word spaces never stack up in centred lettering ("YOU SEEM TO KNOW A LOT." beside
-  // "MY NAME IS MARIBEL...", touching).
+  // place: three word spaces never stack up in centred lettering (two touching bubbles
+  // read side by side).
   const narrowGaps = new Map(lines.map((l) => [l, gapsOf(l, 1.4)]));
   const channel = (line: LineBox, x0: number, x1: number) => {
     if (!columns || !letterH || x1 - x0 < letterH * 1.4) return false;
@@ -188,17 +186,17 @@ export function splitLinesAtGaps(lines: LineBox[], columns = true): LineBox[] {
       const across = (o: WordBox) => o.x0 < mid && o.x1 > mid && Math.max(0, Math.max(line.y0, o.y0) - Math.min(line.y1, o.y1)) < h * 0.9;
       const cy = (line.y0 + line.y1) / 2;
       // Or, for a gap only a little wider than the cut, a word on the very next line up or down over
-      // it: Tesseract's box for "MANY" fell short of the word, leaving "SO / MANY TIMES." a gap of
-      // 2.4 letters that read "SO TIMES. MANY". (Touching bubbles can share a line, and
-      // their gap is wider: "TRAIN IS | ALREADY", 5 letters.) Read surely on both sides: an unsure
-      // scrap past the gap is the bubble's outline ("Nora A").
+      // it: Tesseract's box for a word can fall short, leaving a gap of ~2.4 letters that
+      // would reorder words on the line. (Touching bubbles can share a line with a wider
+      // gap of ~5 letters.) Read surely on both sides: an unsure
+      // scrap past the gap is the bubble's outline.
       const sure = [a, b].every((o) => o.confidence >= 60 && /\p{L}{2}/u.test(o.text));
       const near = (o: WordBox) =>
         sure && x1 - x0 < h * 3 && across(o) && Math.abs((o.y0 + o.y1) / 2 - cy) <= h * 1.6 && Math.abs((o.y0 + o.y1) / 2 - cy) >= h * 0.6;
       return (all.some((o) => across(o) && (o.y0 + o.y1) / 2 < line.y0) && all.some((o) => across(o) && (o.y0 + o.y1) / 2 > line.y1)) || all.some(near);
     };
     // Two bubbles side by side, one set a little lower, can come back as one line that steps down
-    // between them ("TOWER! SHIELDS!" from "NORTH / TOWER!" beside "RAISE / SHIELDS!"):
+    // between them (two adjacent short bubbles sharing a row):
     // the line's box is two letters tall, so its gap looks narrow. Words of one bubble keep one
     // baseline; a step of over half a letter with more than a word space before it is two bubbles.
     const step = (a: WordBox, b: WordBox) => {
@@ -276,26 +274,26 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
   if (isWord) joinSplitWords(words, isWord);
   for (let i = words.length - 1; i >= 0; i--) {
     const w = words[i];
-    // A slanted "!" after a word read as a slash ("OVER HERE/"; "BRAMWELL/").
+    // A slanted "!" after a word read as a slash ("HELLO/", "WAIT/").
     if (/^\p{Lu}[\p{Lu}'’-]+\/$/u.test(w.text)) w.text = w.text.slice(0, -1) + "!";
-    // Its stroke read as a slash or an apostrophe and its dot as the "!" ("AGGL/!", "WAGH’!").
+    // Its stroke read as a slash or an apostrophe and its dot as the "!" ("OOPS/!", "WHOA’!").
     else if (/^\p{Lu}[\p{Lu}-]*\p{Lu}[\/’']!$/u.test(w.text)) w.text = w.text.slice(0, -2) + "!";
     let t = w.text;
     const m = t.match(/^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}']*)$/u);
-    // An opening quote read twice ("“\"NIGHTBLADE.”") is one.
+    // An opening quote read twice ("“\"HELLO.”") is one.
     let lead = m ? m[1].replace(/^([“"‘'])[“"‘']+/u, "$1") : "";
-    // An opening quote read as a star, its closing quote read right in the bubble ("NOT *CAMPING.”").
+    // An opening quote read as a star, its closing quote read right in the bubble ("NOT *READY.”").
     if (lead === "*" && words.slice(i).some((o) => /[”"][.!?,]*$/u.test(o.text))) lead = "“";
     const core = m ? m[2] : t;
     let trail = m ? m[3] : "";
-    // An apostrophe read twice ("HANNAH’'S") is one.
+    // An apostrophe read twice ("SAM’'S") is one.
     let c = core.replace(/[’']{2,}/g, (m) => m[0]);
     // A sound between wavy marks ("~SOB~" read "7SOB¢"): the marks are no letters.
     if (!lead && /^[¢£~«»<>{}=¥§]+$/u.test(trail) && /^7\p{Lu}{2,}$/u.test(c)) {
       c = c.replace(/^7/, "");
       trail = "";
     }
-    // A slanted bold I read as a slash ("THIS /S AN EMERGENCY", "THERE /S.").
+    // A slanted bold I read as a slash ("THIS /S GREAT", "HERE /S.").
     if (lead.endsWith("/") && isWord && /^\p{Lu}+$/u.test(c) && isWord("I" + c) && !isWord(c)) {
       lead = lead.slice(0, -1);
       c = "I" + c;
@@ -306,12 +304,12 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
     // "I...I" with its bars read as ones ("1.I", "1.1").
     if (/^[1Il|]\.{1,3}[1Il|]$/.test(c)) c = "I...I";
     else if (/^[1Tl|]$/.test(c)) c = "I";
-    // A bold italic I read as J ("WHY DON'T J GO NOW"): a lone J between words
+    // A bold italic I read as J ("WHY CAN'T J GO"): a lone J between words
     // is no word. (Not "J." of a name's initials.)
     else if (c === "J" && !lead && !trail.includes(".") && /\p{L}{2}/u.test(words[i - 1]?.text ?? "") && /\p{L}{2}/u.test(words[i + 1]?.text ?? "")) c = "I";
-    // A bold capital I with its serifs read as "TI" ("I SUPPOSE TI COULD"); no word is "TI".
+    // A bold capital I with its serifs read as "TI" ("TI CAN TRY"); no word is "TI".
     else if (c === "TI") c = "I";
-    // "IT'S" with its bar of an I and its apostrophe unseen ("GUESS TS BEEN A WHILE");
+    // "IT'S" with its bar of an I and its apostrophe unseen ("TS BEEN A DAY");
     // no word is "TS".
     else if (/^T[Ss]$/.test(c) && !trail && /\p{L}{2}/u.test(words[i - 1]?.text ?? "") && /\p{L}{2}/u.test(words[i + 1]?.text ?? "")) c = "IT'S";
     else if (/^[1Tl|]'(LL|M|VE|D)$/i.test(c)) c = "I" + c.slice(1);
@@ -329,8 +327,8 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
       /\p{L}{2}/u.test(words[i + 1]?.text ?? "") &&
       isWord(c.replace(/[0157]/g, (d) => ({ "0": "O", "1": "I", "5": "S", "7": "T" })[d]!))
     ) {
-      // A short bold word read as digits between words: "BEEN GONE 700 LONG" ("TOO").
-      // Only when its letters make a word: a number in a sentence ("ABOUT 100 YEARS") makes none.
+      // A short bold word read as digits between words: "WAY 700 FAR" ("TOO").
+      // Only when its letters make a word: a number in a sentence ("100 METERS") makes none.
       c = c.replace(/[0157]/g, (d) => ({ "0": "O", "1": "I", "5": "S", "7": "T" })[d]!);
     } else if (/^\d{3}0S$/.test(c)) {
       // A decade ("1860S") is a number, not the letters "IBGOS".
@@ -348,14 +346,14 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
       }
       c = c.toUpperCase();
     } else if ((/^\p{Ll}{1,3}$/u.test(c) && w.confidence < 85) || (/^\p{Ll}{4}$/u.test(c) && w.confidence < 50 && i + 1 < words.length)) {
-      // (Four small letters read unsurely before the words are a whispered sound: "~huff~ FINE." read
-      // "heal FINE."; a small "ahem" closing a bubble is said.)
+      // (Four small letters read unsurely before the words are a whispered sound: "~sigh~ OKAY." read
+      // "heal OKAY."; a small "ahem" closing a bubble is said.)
       words.splice(i, 1);
       continue;
     }
     // One-letter repairs that turn a non-word into a word ("BECALISE" → "BECAUSE").
     if (isWord && /\p{L}{2}/u.test(c)) c = correctWord(c, isWord);
-    // Two words run together over a dash ("YOUR CHANCES--WILL IMPROVE"):
+    // Two words run together over a dash ("RUN--NOW"):
     // two words, the first keeping the dash, so each can be tapped and said.
     const dashed = c.match(/^(\p{Lu}[\p{Lu}'’]*)(--|—)(\p{Lu}[\p{Lu}'’]*)$/u);
     const parts = dashed && isWord && [dashed[1], dashed[3]].every((p) => isWord(p.replace(/['’]/g, "")) || isWord(p))
@@ -380,8 +378,8 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
     t = lead + c + trail;
     w.text = t;
   }
-  // A bubble's closing "!" read as a closing quote where no quote was opened ("HERE WE GO’",
-  // "HEY, EVERYONE!’"). Not after an S: "THE DOGS’" is the plural's apostrophe.
+  // A bubble's closing "!" read as a closing quote where no quote was opened ("LET'S GO’",
+  // "HELLO!’"). Not after an S: "THE DOGS’" is the plural's apostrophe.
   const opened = words.some((w) => /^[^\p{L}]*[‘“"']/u.test(w.text));
   const last = words[words.length - 1];
   if (!opened) for (const w of words) if (/\p{Lu}!+[’']$/u.test(w.text)) w.text = w.text.slice(0, -1);
@@ -389,7 +387,7 @@ export function fixComicLettering(words: WordBox[], isWord?: IsWord, capsPage = 
     if (/^[^\p{L}]*\p{Lu}*[A-RT-Z][’']$/u.test(last.text) && /\p{Lu}{2}/u.test(last.text)) last.text = last.text.slice(0, -1) + "!";
   }
   // A short unsure word first or last in the bubble, twice as tall as its lettering, is the
-  // bubble's outline ("ER WHO ARE YOU GUYS?").
+  // bubble's outline ("ER HELLO THERE?").
   if (words.length >= 3) {
     const hs = words.map((w) => w.y1 - w.y0).sort((a, b) => a - b);
     const mid = hs[hs.length >> 1];
@@ -465,4 +463,38 @@ export function trimWordOverlaps(bubbles: Bubble[]): void {
     }
     Object.assign(b, unionBox(ws));
   }
+}
+
+/**
+ * Marks at a bubble's first or last word that are its outline, its tail or art beside it, read as
+ * short letters (a comic in capitals): `words` are the bubble's words in reading order.
+ * - A bare "A" ending the bubble and taller than its lettering: no sentence ends in "A" (a tail's
+ *   root read after a closing period).
+ * - A bare "A" starting the bubble alone on its line, taller than the lettering.
+ * - One or two letters alone on the first or last line, unsure and either very unsure or much
+ *   taller than the lettering ("AD" below a line, "BE," on a tail above). A word asking or
+ *   calling out ("NO!", "ME?") stays.
+ * The re-read merge drops a saved copy of these too, so an old read's junk doesn't come back.
+ */
+export function bubbleEdgeScraps(words: WordBox[]): WordBox[] {
+  if (words.length < 3) return [];
+  const hs = words.map((w) => w.y1 - w.y0).sort((a, b) => a - b);
+  const mid = hs[hs.length >> 1];
+  if (!(mid > 0)) return [];
+  const level = (a: WordBox, b: WordBox) => Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) < 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0, mid) + 0.25 * mid;
+  const out: WordBox[] = [];
+  for (const [w, first] of [
+    [words[0], true],
+    [words[words.length - 1], false],
+  ] as const) {
+    const core = w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    if (!/^\p{Lu}{1,2}$/u.test(core) || /[?!]/.test(w.text)) continue;
+    const h = w.y1 - w.y0;
+    const alone = !words.some((o) => o !== w && level(o, w));
+    const scrap =
+      (core === "A" && w.text === "A" && h >= 1.25 * mid && (!first || alone)) ||
+      (alone && w.confidence < 80 && (w.confidence < 50 || h >= 1.5 * mid));
+    if (scrap && !out.includes(w)) out.push(w);
+  }
+  return out;
 }

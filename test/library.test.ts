@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renameBook, rereadBook, rereadBookPage, saveBook, saveProgress, type Book } from "../src/lib/library";
+import { bookProgress, renameBook, rereadBook, rereadBookPage, saveBook, saveProgress, type Book, type BookSummary } from "../src/lib/library";
 import { setDemo } from "../src/lib/readinglog";
 
 function pageBook(n: number): Book {
@@ -183,5 +183,47 @@ describe("rereadBook checkpoints and rereadBookPage", () => {
     expect(puts[0].version).toBe(3);
     expect(book.pages![1].bubbles[0].words[0].text).toBe("HELLO");
     expect(book.pages![0].bubbles).toHaveLength(0);
+  });
+});
+
+describe("bookProgress", () => {
+  const summary = (over: Partial<BookSummary>): BookSummary => ({
+    id: "b1",
+    title: "Space Explorer",
+    kind: "pages",
+    created: 1,
+    opened: 1,
+    size: 196,
+    where: "server",
+    ...over,
+  });
+
+  it("reports page progress and percent for an in-progress comic", () => {
+    const p = bookProgress(summary({ position: 64, size: 196 }));
+    expect(p.finished).toBe(false);
+    expect(p.pct).toBe(33);
+    expect(p.label).toBe("Page 65 of 196 · 33%");
+  });
+
+  it("auto-marks a comic as finished on its last couple of pages unless explicitly unread", () => {
+    expect(bookProgress(summary({ position: 194, size: 196 }))).toEqual({ pct: 100, label: "Finished", finished: true });
+    expect(bookProgress(summary({ position: 195, size: 196, finished: false })).finished).toBe(false);
+    expect(bookProgress(summary({ position: 10, size: 196, finished: true }))).toEqual({ pct: 100, label: "Finished", finished: true });
+  });
+
+  it("computes progress for text books from scroll fraction", () => {
+    const mid = bookProgress(summary({ kind: "text", size: 5000, position: 0.42 }));
+    expect(mid.finished).toBe(false);
+    expect(mid.pct).toBe(42);
+    expect(mid.label).toBe("42% read");
+
+    const end = bookProgress(summary({ kind: "text", size: 5000, position: 0.97 }));
+    expect(end.finished).toBe(true);
+    expect(end.pct).toBe(100);
+  });
+
+  it("handles unopened books cleanly", () => {
+    const fresh = bookProgress(summary({ position: 0, size: 196 }));
+    expect(fresh).toEqual({ pct: 0, label: "", finished: false });
   });
 });

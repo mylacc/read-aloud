@@ -11,12 +11,18 @@ import "@fontsource/opendyslexic/700.css";
 import "./reader.css";
 import "./practice.css";
 
-import { loadPronDict, type PronDict } from "./lib/phonics";
+import { readLocalProfile, syncProfile, type StoredProfile } from "./lib/hintprofile";
+import { buildMarksCard, type MarksCardHandle } from "./lib/markcard";
+import { loadPronDict, patternLabel, type PronDict } from "./lib/phonics";
 import { PhonogramPlayer, type SoundGroup } from "./lib/phonograms";
+import { registerOfflineApp } from "./lib/offline";
+import { syncPronunciations } from "./lib/pronunciations";
 import { DEFAULT_SPEECH, getVoices, onStopSpeaking, speak, stopSpeaking, type SpeechSettings } from "./lib/speech";
 import {
+  availablePatterns,
   enrichVocabWords,
   filterPracticeDeck,
+  formatSyllables,
   pickQuizRound,
   readLocalProgress,
   recordPracticeResult,
@@ -27,7 +33,7 @@ import {
   type VocabResponse,
 } from "./lib/vocab";
 
-const READER_SETTINGS_KEY = "ebooks.reader.v1";
+const READER_SETTINGS_KEY = "read-aloud.reader.v1";
 const FONTS: Record<string, string> = {
   rounded: 'ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, sans-serif',
   serif: 'Georgia, "Iowan Old Style", "Times New Roman", serif',
@@ -44,6 +50,7 @@ let allWords: PracticeWord[] = [];
 let deck: PracticeWord[] = [];
 let mode: Mode = "cards";
 let filter: DeckFilter = "todo";
+let patternFilter = "";
 let cardIndex = 0;
 let showSyllables = false;
 let quizRound: QuizRound | null = null;
@@ -51,6 +58,8 @@ let quizStreak = 0;
 let quizLocked = false;
 let phonograms: PhonogramPlayer | null = null;
 let dict: PronDict | null = null;
+let profile: StoredProfile = readLocalProfile();
+let marksHandle: MarksCardHandle | null = null;
 let speechSettings: SpeechSettings = { ...DEFAULT_SPEECH };
 
 function loadReaderPrefs(): void {
@@ -105,16 +114,54 @@ function starString(stars: number): string {
 }
 
 function updateCounts(): void {
-  const todo = allWords.filter((w) => !w.mastered).length;
-  const repeated = allWords.filter((w) => !w.mastered && w.repeated).length;
-  const mastered = allWords.filter((w) => w.mastered).length;
+  const scoped = patternFilter ? filterPracticeDeck(allWords, "all", patternFilter) : allWords;
+  const todo = scoped.filter((w) => !w.mastered).length;
+  const repeated = scoped.filter((w) => !w.mastered && w.repeated).length;
+  const mastered = scoped.filter((w) => w.mastered).length;
   $("count-todo").textContent = String(todo);
   $("count-repeated").textContent = String(repeated);
   $("count-mastered").textContent = String(mastered);
+  $("count-all").textContent = String(scoped.length);
+}
+
+function renderPatternFilter(): void {
+  const options = availablePatterns(allWords);
+  const bar = $("pattern-bar");
+  if (!options.length && !patternFilter) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const select = $<HTMLSelectElement>("pattern-filter");
+  select.replaceChildren();
+  const allOpt = document.createElement("option");
+  allOpt.value = "";
+  allOpt.textContent = "All phonics patterns";
+  select.append(allOpt);
+  if (patternFilter && !options.some((o) => o.id === patternFilter)) {
+    const customOpt = document.createElement("option");
+    customOpt.value = patternFilter;
+    customOpt.textContent = `${patternLabel(patternFilter)} (0 words)`;
+    select.append(customOpt);
+  }
+  for (const opt of options) {
+    const el = document.createElement("option");
+    el.value = opt.id;
+    el.textContent = `${opt.label} (${opt.count})`;
+    select.append(el);
+  }
+  select.value = patternFilter;
+  $("pattern-clear").hidden = !patternFilter;
+}
+
+function setFilterChipState(): void {
+  document.querySelectorAll<HTMLButtonElement>(".filter-chip").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.filter === filter));
+  });
 }
 
 function rebuildDeck(keepNorm?: string): void {
-  deck = filterPracticeDeck(allWords, filter);
+  deck = filterPracticeDeck(allWords, filter, patternFilter || null);
   if (keepNorm) {
     const idx = deck.findIndex((w) => w.norm === keepNorm);
     cardIndex = idx >= 0 ? idx : Math.min(cardIndex, Math.max(0, deck.length - 1));
@@ -123,33 +170,55 @@ function rebuildDeck(keepNorm?: string): void {
   }
   showSyllables = false;
   updateCounts();
+  renderPatternFilter();
+  setFilterChipState();
   renderAll();
 }
 
-function renderWordDisplay(word: PracticeWord, litChunkIndex = -1): void {
+function renderWordDisplay(word: PracticeWord, litRanges: [number, number][] = []): void {
   const el = $("card-word");
   el.replaceChildren();
-  if (word.sounded && (litChunkIndex >= 0 || showSyllables)) {
-    const src = word.word.length === word.sounded.word.length ? word.word : word.sounded.word;
-    let lastSyl = 0;
-    word.sounded.chunks.forEach((chunk, ci) => {
-      if (showSyllables && chunk.syl > lastSyl) {
+  const s = word.sounded;
+  if (s && word.canSoundOut && (litRanges.length > 0 || showSyllables)) {
+    const src = word.word.length === s.word.length ? word.word : s.word;
+    const cuts = [
+      ...s.chunks.flatMap((c) => c.spans.flat()),
+      ...s.syllables.flatMap((sy) => [sy.from, sy.to]),
+    ];
+    const edges = [...new Set([0, src.length, ...cuts.filter((c) => c > 0 && c < src.length)])].sort((a, b) => a - b);
+    const sylStarts = new Set(s.syllables.slice(1).map((sy) => sy.from));
+    for (let i = 0; i + 1 < edges.length; i++) {
+      const from = edges[i];
+      const to = edges[i + 1];
+      if (showSyllables && sylStarts.has(from) && !(from > 0 && src[from - 1] === "-")) {
         const dot = document.createElement("span");
         dot.className = "word-syl-dot";
         dot.textContent = "·";
         dot.setAttribute("aria-hidden", "true");
         el.append(dot);
-        lastSyl = chunk.syl;
       }
-      const [from, to] = chunk.spans[0];
       const span = document.createElement("span");
-      span.className = ci === litChunkIndex ? "word-chunk lit" : "word-chunk";
+      const lit = litRanges.some(([a, b]) => from >= a && to <= b);
+      span.className = lit ? "word-chunk lit" : "word-chunk";
       span.textContent = src.slice(from, to);
       el.append(span);
-    });
+    }
     return;
   }
   el.textContent = word.word;
+}
+
+function renderCardMarks(word: PracticeWord): void {
+  const box = $("card-marks");
+  box.replaceChildren();
+  marksHandle = null;
+  if (!showSyllables || !profile.marks || !word.canSoundOut || !word.sounded) {
+    box.hidden = true;
+    return;
+  }
+  marksHandle = buildMarksCard(word.word, word.sounded, profile.terms, { inline: true });
+  box.append(marksHandle.element);
+  box.hidden = false;
 }
 
 function renderFlashcard(): void {
@@ -165,11 +234,13 @@ function renderFlashcard(): void {
     statusEl.textContent =
       allWords.length === 0
         ? "No words to practice yet — tap words while reading a book and they will appear here!"
-        : filter === "mastered"
-          ? "No mastered words yet. Earn 3 stars on any word to master it!"
-          : filter === "repeated"
-            ? "No repeated words right now — switch to 'To practice' to see all words."
-            : "Every word in this list is mastered! Check the Mastered filter or read more books.";
+        : patternFilter
+          ? `No words match "${patternLabel(patternFilter)}" in this filter. Try switching to All or showing all patterns.`
+          : filter === "mastered"
+            ? "No mastered words yet. Earn 3 stars on any word to master it!"
+            : filter === "repeated"
+              ? "No repeated words right now — switch to 'To practice' to see all words."
+              : "Every word in this list is mastered! Check the Mastered filter or read more books.";
     return;
   }
   statusEl.hidden = true;
@@ -199,13 +270,23 @@ function renderFlashcard(): void {
   starsEl.setAttribute("aria-label", `${w.stars} of 3 stars`);
 
   renderWordDisplay(w);
-  $("card-hint").textContent = showSyllables ? w.hintSummary : "Tap the word to hear it, or press Sound it out for a phonics clue.";
+  renderCardMarks(w);
+  $("card-hint").textContent =
+    showSyllables
+      ? w.hintSummary
+      : w.canSoundOut
+        ? "Tap the word to hear it, or press Sound it out for a phonics clue."
+        : w.kind === "red"
+          ? w.hintSummary
+          : w.missingPatterns.length
+            ? w.hintSummary
+            : "Tap the word to hear it clearly.";
 
   const bookText = w.books.length ? `From: ${w.books.join(", ")}` : "";
   const tapText = `Tapped ${w.taps} time${w.taps === 1 ? "" : "s"}`;
   $("card-context").textContent = [bookText, tapText].filter(Boolean).join(" · ");
 
-  $("btn-sound").hidden = !w.sounded && w.kind !== "red";
+  $("btn-sound").hidden = !w.canSoundOut && w.kind !== "red";
   $("btn-got-it").hidden = w.mastered;
   $("btn-practice-more").hidden = w.mastered;
   $("btn-reset-word").hidden = !w.mastered;
@@ -243,7 +324,7 @@ function soundOutWord(word: PracticeWord): void {
   stopSpeaking();
   showSyllables = true;
   renderFlashcard();
-  if (!word.sounded) {
+  if (!word.sounded || !word.canSoundOut) {
     speakWord(word, true);
     return;
   }
@@ -251,14 +332,20 @@ function soundOutWord(word: PracticeWord): void {
   if (phonograms && playable.length && phonograms.has(playable.flatMap((c) => c.clips))) {
     phonograms.unlock();
     const groups: SoundGroup[] = word.sounded.chunks
-      .map((c, ci) => ({
+      .filter((c) => c.clips.length > 0)
+      .map((c) => ({
         clips: c.clips,
-        onStart: () => renderWordDisplay(word, ci),
-      }))
-      .filter((g) => g.clips.length > 0);
+        onStart: () => {
+          renderWordDisplay(word, c.spans);
+          marksHandle?.mark(c.spans);
+        },
+      }));
     const ok = phonograms.play(groups, {
       gapMs: 240,
-      onEnd: () => renderWordDisplay(word, -1),
+      onEnd: () => {
+        renderWordDisplay(word, []);
+        marksHandle?.clear();
+      },
     });
     if (ok) return;
   }
@@ -409,10 +496,10 @@ function renderPrintGrid(): void {
     wordEl.textContent = w.word;
     card.append(wordEl);
 
-    if (w.syllableParts.length > 1) {
+    if (w.canSoundOut && w.syllableParts.length > 1) {
       const sylEl = document.createElement("div");
       sylEl.className = "print-syllables";
-      sylEl.textContent = w.syllableParts.join(" · ");
+      sylEl.textContent = formatSyllables(w.sounded, w.word);
       card.append(sylEl);
     } else if (w.kind === "red") {
       const redEl = document.createElement("div");
@@ -457,12 +544,27 @@ function wireEvents(): void {
   document.querySelectorAll<HTMLButtonElement>(".filter-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       filter = (btn.dataset.filter as DeckFilter) || "todo";
-      document.querySelectorAll<HTMLButtonElement>(".filter-chip").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
       quizRound = null;
       rebuildDeck();
     });
+  });
+
+  $("pattern-filter").addEventListener("change", () => {
+    patternFilter = $<HTMLSelectElement>("pattern-filter").value;
+    quizRound = null;
+    if (patternFilter && filterPracticeDeck(allWords, filter, patternFilter).length === 0 && filterPracticeDeck(allWords, "all", patternFilter).length > 0) {
+      filter = "all";
+    }
+    rebuildDeck();
+    if (patternFilter) announce(`Showing words with pattern ${patternLabel(patternFilter)}.`);
+    else announce("Showing all phonics patterns.");
+  });
+
+  $("pattern-clear").addEventListener("click", () => {
+    patternFilter = "";
+    quizRound = null;
+    rebuildDeck();
+    announce("Showing all phonics patterns.");
   });
 
   $("card-word-btn").addEventListener("click", () => deck[cardIndex] && speakWord(deck[cardIndex], false));
@@ -506,7 +608,7 @@ function wireEvents(): void {
     if (!quizRound) return;
     const w = quizRound.target;
     $("quiz-feedback").textContent = w.hintSummary;
-    if (w.sounded && phonograms) {
+    if (w.canSoundOut && w.sounded && phonograms) {
       const groups = w.sounded.chunks.filter((c) => c.clips.length).map((c) => ({ clips: c.clips }));
       if (groups.length && phonograms.has(groups.flatMap((g) => g.clips))) {
         phonograms.unlock();
@@ -537,15 +639,20 @@ function wireEvents(): void {
 
 async function init(): Promise<void> {
   loadReaderPrefs();
+  void registerOfflineApp();
+  patternFilter = new URLSearchParams(window.location.search).get("pattern")?.trim() ?? "";
   wireEvents();
   void getVoices();
-  const [vocabRes, loadedDict, loadedPhonograms] = await Promise.all([
+  const [vocabRes, loadedDict, loadedPhonograms, syncedProfile] = await Promise.all([
     fetch("/api/vocab?days=0&limit=200&includeMastered=1").then((r) => (r.ok ? (r.json() as Promise<VocabResponse>) : null)).catch(() => null),
     loadPronDict().catch(() => null),
     PhonogramPlayer.load().catch(() => null),
+    syncProfile().catch(() => ({ profile: readLocalProfile(), onServer: false })),
+    syncPronunciations().catch(() => null),
   ]);
   dict = loadedDict;
   phonograms = loadedPhonograms;
+  profile = syncedProfile.profile;
   if (phonograms) onStopSpeaking(() => phonograms?.stop());
 
   if (!vocabRes) {
@@ -553,7 +660,10 @@ async function init(): Promise<void> {
     return;
   }
   const local = readLocalProgress();
-  allWords = enrichVocabWords(vocabRes.words ?? [], dict, local);
+  allWords = enrichVocabWords(vocabRes.words ?? [], dict, local, profile.known);
+  if (patternFilter && filterPracticeDeck(allWords, filter, patternFilter).length === 0 && filterPracticeDeck(allWords, "all", patternFilter).length > 0) {
+    filter = "all";
+  }
   rebuildDeck();
 }
 

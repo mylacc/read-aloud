@@ -10,7 +10,7 @@ const CONTRACTIONS = new Set(
 
 /**
  * Word test that understands contractions (listed, or a word plus 've, 'll, 'd, 're), possessives, hyphenated words and
- * ellipsis-joined words ("UH...STYLIZED"). Case-insensitive.
+ * ellipsis-joined words ("UH...WAIT"). Case-insensitive.
  */
 export function makeIsWord(words: Set<string>): IsWord {
   const part = (p: string): boolean => {
@@ -56,8 +56,8 @@ export function makeSplitWord(common: Set<string>, isWord?: IsWord): SplitWord {
     }
     const end = best[core.length];
     if (!end || end.n < 2 || end.n > 4) {
-      // Fallback for tight kerning of a function word + longer dictionary word ("SMASHIT" → "SMASH IT",
-      // "THEPROFESSOR" → "THE PROFESSOR") when the joined token is not itself a word.
+      // Fallback for tight kerning of a function word + longer dictionary word ("TAKEIT" → "TAKE IT",
+      // "THETEACHER" → "THE TEACHER") when the joined token is not itself a word.
       // Exclude short trailing prepositions (-ON, -IN, -AT, -IS, -TO, -OF) that collide with proper names.
       if (isWord && !isWord(core)) {
         const lo = core.toLowerCase();
@@ -122,7 +122,7 @@ export function commonerWord(mine: string, others: string[], common: Set<string>
   const seen = others.filter((o) => /^[\p{L}'’]+$/u.test(o) && common.has(plain(o)) && oneOff(plain(o), me)).map(plain);
   const found = [...new Set(seen)];
   if (found.length !== 1) return null;
-  // Two letters (a word or not) only on two reads' say: "NE CAN'T STAY" read alike by every bubble
+  // Two letters (a word or not) only on two reads' say: "NE CAN'T" read alike by every bubble
   // read, "WE" by both whole-page reads.
   if (me.length === 2 && seen.length < 2) return null;
   // In the lettering of the word it replaces, or with the capital every read of the word has: "ls
@@ -170,7 +170,7 @@ function candidates(p: string): string[] {
   at(/PD|DP/g, "D");
   at(/VD|DV/g, "D");
   at(/P/g, "D");
-  // Slanted lettering's V can read as U ("NEUER" → "NEVER", white on teal). Last, so
+  // Slanted lettering's V can read as U ("NEUER" → "NEVER", light on dark). Last, so
   // every older repair is tried first.
   at(/U/g, "V");
   // "PONT" → "DONT" → "DON'T"
@@ -204,8 +204,8 @@ export function restoreApostrophe(text: string): string | null {
  * if there is no bar or it can't be an I.
  */
 export function barAsI(text: string, isWord: IsWord, confidence: number): string | null {
-  // The bar can also lean a little and read as "/" inside a word ("IRRESPONS/BLE...",
-  // "AR/STOCRATS", "W/DGET"), or at the start of an all-caps word ("/PEA" → "IDEA").
+  // The bar can also lean a little and read as "/" inside a word ("UNBEL/EVABLE",
+  // "H/STORICAL", "W/DGET"), or at the start of an all-caps word ("/PEA" → "IDEA").
   const slashed = text.replace(/(?<=\p{L})\/(?=\p{L})/gu, "I");
   if (slashed !== text) {
     const core = slashed.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
@@ -263,12 +263,12 @@ export function jAsU(text: string, isWord: IsWord): string | null {
 
 /**
  * The same bare-bar capital I, read as a small l instead of "|": Tesseract does that when
- * the bar hangs off other marks ("l...l was just trying" for "I...I", "Um...l don't") or
- * starts a word ("lzzy" for "Izzy", "lt's"). Three shapes, each of which no English word has:
+ * the bar hangs off other marks ("l...l think so" for "I...I", "Um...l don't") or
+ * starts a word ("lvan" for "Ivan", "lt's"). Three shapes, each of which no English word has:
  *  - a piece of the word that is a lone l, or l with I's contractions ("l'm"): no word is spelled "l";
  *  - a non-word that a capital I for its first l makes a word ("lt" → "It", "lsn't");
  *  - a non-word of four letters or more starting l + consonant ("lg…", "lr…"; ll is "llama"): words
- *    and names can start I + consonant, never l + consonant, so it is a name with I ("Izzy").
+ *    and names can start I + consonant, never l + consonant, so it is a name with I.
  * A lone l with nothing around it can also be a bubble's tail, like the bar: only when read surely.
  */
 export function ellAsI(text: string, isWord: IsWord, confidence: number): string | null {
@@ -289,9 +289,9 @@ export function ellAsI(text: string, isWord: IsWord, confidence: number): string
 }
 
 /**
- * Some comic lettering draws A with a flat top and a long leg (Stylized's white-on-black
- * balloons in some graphic novels), and it reads as R: "SPERK", "SERRCH",
- * "MRKE", "JERLOUSY", "HRS". A capitalised non-word of four or more letters that turns
+ * Some stylized comic fonts draw A with a flat top and a long leg (e.g. white-on-black
+ * balloons in graphic novels), so it reads as R: "SPERK", "SERRCH",
+ * "MRKE", "CRSTLE", "HRS". A capitalised non-word of four or more letters that turns
  * into a word with A for one or more of its R's shows a page has that lettering.
  */
 export function showsAReadAsR(text: string, isWord: IsWord): boolean {
@@ -414,7 +414,7 @@ const RARE_P_FOR_D = new Map(
 
 /**
  * "PARE" → "DARE" for a word in RARE_P_FOR_D, keeping punctuation; null otherwise.
- * After "TO", "PIE" is a verb, so it's "DIE" ("TOO EARLY TO PIE").
+ * After "TO", "PIE" is a verb, so it's "DIE" ("READY TO PIE").
  */
 export function rareDReadAsP(text: string, prev = ""): string | null {
   const m = text.match(/^([^\p{L}]*)(\p{Lu}+)([^\p{L}]*)$/u);
@@ -439,7 +439,7 @@ export function phrasePForD(text: string, prev = ""): string | null {
 }
 
 /**
- * "YOU PARED TO CROSS THE BRIDGE": "pared to" + a verb is "dared to" on any
+ * "HE PARED TO CROSS THE BRIDGE": "pared to" + a verb is "dared to" on any
  * page, whatever its lettering; nobody pares to do something.
  */
 export function paredTo(text: string, next = ""): string | null {
@@ -451,14 +451,14 @@ export function paredTo(text: string, next = ""): string | null {
 /**
  * Rounded lowercase comic lettering closes its c nearly into an e, and Tesseract reads it
  * as e in every read and in a close-up ("merey" for "mercy", "ean" for "can", "ean't",
- * "erush"; over a hundred words in one long book). A non-word of three or more letters
+ * "erush"). A non-word of three or more letters
  * that exactly one c/e swap turns into a word gets it. A word with two c's can lose both
  * ("eonvineed" for "convinced"): when no single swap makes a word, two e's read as c do,
  * if only one pair does. Names and other non-words no such swap makes a word of stay as read.
  *
- * A long word the dictionary lacks is often a front part plus a word it has: "flycatching"
- * (fly + catching), "Hydrodynamics" (hydro + dynamic + s), read "flycatehing" and
- * "Hydrodynamies". When no
+ * A long compound word the dictionary lacks is often a prefix plus a known word: "birdwatching"
+ * (bird + watching), "biomedicals" (bio + medical + s), read "birdwatehing" and
+ * "biomedieals". When no
  * swap makes a whole word, one that makes the word end in a dictionary word of five or more
  * letters (or one plus s) is taken, with the swapped letter inside that word, not its first
  * letter: a swap at the seam builds a word out of nothing ("chaperone" is not "chap" + "crone").
@@ -498,7 +498,7 @@ function endsInWord(t: string, i: number, isWord: IsWord): boolean {
  * Round-hand lettering's a (one bowl, no stroke on top) reads as o: "gove" for "gave".
  * A lowercase non-word of four or more letters that exactly one
  * o-to-a swap turns into a word gets it. Capitalised words stay as read, as names often
- * are ("San Diego", "Capitol"), and so do shorter ones, too easily made into some word.
+ * are ("San Jose", "Capitol"), and so do shorter ones, too easily made into some word.
  */
 export function swapOA(text: string, isWord: IsWord): string | null {
   const m = text.match(/^([^\p{L}]*)(\p{Ll}[\p{Ll}'’-]{3,})([^\p{L}]*)$/u);
@@ -514,8 +514,8 @@ export function swapOA(text: string, isWord: IsWord): string | null {
 }
 
 /**
- * An h whose ascender is lost (touching a descender from the line above, "outstanding"'s g
- * on "photographic") reads as n in every read: "pnotographic". And an
+ * An h whose ascender is lost (touching a descender from the line above) reads as n
+ * in every read: "pnotographic" for "photographic". And an
  * n with a mark on it reads as h. A lowercase non-word of four or more letters that exactly
  * one h/n swap turns into a word gets it. Names and other non-words no swap makes a word of
  * stay as read.
@@ -564,7 +564,7 @@ export function swapRNM(text: string, isWord: IsWord): string | null {
 }
 
 /**
- * In bare-bar-I lettering, Roman numeral "III" reads as "Ill" ("Pont Alexandre Ill").
+ * In bare-bar-I lettering, Roman numeral "III" reads as "Ill" ("King Henry Ill").
  * Capitalised "Ill" mid-sentence right after a capitalised name
  * or title is never the adjective "ill"; it is "III".
  */
@@ -590,7 +590,7 @@ const SENTENCE_END = /[.!?…]["'”’)]*$/;
 
 /**
  * Slanted lettering's capital I and exclamation mark read as a slash
- * ("ON FINN!" read "FINN/", and "I do not!" read "/ do not!", its "/" then dropped):
+ * ("ON TIME!" read "TIME/", and "I do not!" read "/ do not!", its "/" then dropped):
  * a lone "/" that starts a sentence with a word after it is "I", and a "/" ending a word is "!".
  */
 export function slantAsSlash(text: string, prev: string | undefined, next: string | undefined): string | null {
@@ -599,7 +599,7 @@ export function slantAsSlash(text: string, prev: string | undefined, next: strin
 }
 
 /**
- * "I'll" whose apostrophe went unseen, in lettering with small letters ("Yes. Ill cooperate."):
+ * "I'll" whose apostrophe went unseen, in lettering with small letters ("Yes. Ill help."):
  * "Ill" starting a sentence with a small-letter word after it.
  * (After a name, "Ill" is the numeral III: see romanThree.)
  */
@@ -608,7 +608,7 @@ export function illAsIll(text: string, prev: string | undefined, next: string | 
 }
 
 /**
- * "so" read as "50" in lettering with small letters ("Shopping here is 50 expensive!", "and
+ * "so" read as "50" in lettering with small letters ("This is 50 loud!", "and
  * 50 we waited"). A number reads as that number
  * every time; this one came back "50" from some reads and "$0" from another, and it is the
  * disagreement that tells them apart. `others` are the other reads of the same place.

@@ -34,7 +34,7 @@ tools/vision-ocr/vision-ocr --serve 0.0.0.0:8099
 Then point the browser at it from DevTools (or disable probing with `"off"`):
 
 ```js
-localStorage.setItem("ebooks-vision-url", "http://<mac-host>:8099");
+localStorage.setItem("read-aloud-vision-url", "http://<mac-host>:8099");
 ```
 
 ## Optional custom vocabulary

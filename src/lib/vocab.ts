@@ -4,7 +4,7 @@
  * builds "Listen & Pick" quiz rounds.
  */
 
-import { patternLabel, studyWord, type PronDict, type SoundedWord } from "./phonics";
+import { PATTERNS, patternLabel, studyWord, type PronDict, type SoundedWord } from "./phonics";
 import { normalizeWord } from "./readinglog";
 
 export type PracticeResult = "correct" | "hint" | "mastered" | "reset";
@@ -49,8 +49,20 @@ export interface VocabResponse {
 export interface PracticeWord extends RawVocabWord {
   kind: "phonics" | "red" | "word";
   sounded: SoundedWord | null;
+  /** True when the word is decodable and all of its patterns are taught (or no checklist is set). */
+  canSoundOut: boolean;
+  /** Every OG pattern this word teaches (from dictionary alignment, falling back to logged `pats`). */
+  patterns: string[];
+  /** Patterns in this word not yet ticked in the grown-up checklist. */
+  missingPatterns: string[];
   syllableParts: string[];
   hintSummary: string;
+}
+
+export interface PatternOption {
+  id: string;
+  label: string;
+  count: number;
 }
 
 export interface QuizRound {
@@ -58,7 +70,7 @@ export interface QuizRound {
   choices: PracticeWord[];
 }
 
-const LOCAL_KEY = "ebooks.vocab.progress.v1";
+const LOCAL_KEY = "read-aloud.vocab.progress.v1";
 
 export function emptyEntry(): VocabEntry {
   return { stars: 0, practiced: 0, lastPracticed: 0, mastered: false };
@@ -103,10 +115,31 @@ export function syllableStrings(sounded: SoundedWord | null, fallbackWord: strin
   return sounded.syllables.map((sy) => src.slice(sy.from, sy.to));
 }
 
-export function enrichWord(raw: RawVocabWord, dict: PronDict | null, progressOverride?: VocabEntry): PracticeWord {
+/** Format syllables for display without placing a dot right next to a hyphen ("half-sis · ter"). */
+export function formatSyllables(sounded: SoundedWord | null, fallbackWord: string): string {
+  const parts = syllableStrings(sounded, fallbackWord);
+  if (parts.length <= 1) return parts[0] ?? fallbackWord;
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    out += out.endsWith("-") ? parts[i] : ` · ${parts[i]}`;
+  }
+  return out;
+}
+
+export function enrichWord(
+  raw: RawVocabWord,
+  dict: PronDict | null,
+  progressOverride?: VocabEntry,
+  known?: ReadonlySet<string> | readonly string[],
+): PracticeWord {
   const entry = progressOverride ? cleanEntry(progressOverride) : cleanEntry(raw);
   const norm = normalizeWord(raw.norm || raw.word);
+  const knownSet = known ? (known instanceof Set ? known : new Set(known)) : null;
+  const hasChecklist = Boolean(knownSet);
   let sounded: SoundedWord | null = null;
+  let canSoundOut = false;
+  let patterns: string[] = Array.isArray(raw.pats) ? [...raw.pats] : [];
+  let missingPatterns: string[] = [];
   let kind: "phonics" | "red" | "word" = "word";
   let hintSummary = "Tap the word to hear it clearly.";
 
@@ -114,15 +147,23 @@ export function enrichWord(raw: RawVocabWord, dict: PronDict | null, progressOve
     const study = studyWord(norm, dict);
     if (study.sounded) {
       sounded = study.sounded;
-      kind = "phonics";
-      const chunks = sounded.chunks.filter((c) => c.clips.length).map((c) => c.g);
-      const syls = syllableStrings(sounded, raw.word);
-      if (syls.length > 1) {
-        hintSummary = `Syllables: ${syls.join(" · ")}`;
-      } else if (chunks.length > 1) {
-        hintSummary = `Sounds: ${chunks.join(" · ")}`;
+      patterns = sounded.patterns;
+      missingPatterns = hasChecklist ? sounded.patterns.filter((id) => !knownSet!.has(id)) : [];
+      canSoundOut = missingPatterns.length === 0;
+      if (canSoundOut) {
+        kind = "phonics";
+        const chunks = sounded.chunks.filter((c) => c.clips.length).map((c) => c.g);
+        const syls = syllableStrings(sounded, raw.word);
+        if (syls.length > 1) {
+          hintSummary = `Syllables: ${formatSyllables(sounded, raw.word)}`;
+        } else if (chunks.length > 1) {
+          hintSummary = `Sounds: ${chunks.join(" · ")}`;
+        } else {
+          hintSummary = "One smooth sound — tap to hear it.";
+        }
       } else {
-        hintSummary = "One smooth sound — tap to hear it.";
+        kind = "word";
+        hintSummary = `Pattern not taught yet: ${missingPatterns.map(patternLabel).join("; ")}`;
       }
     } else if (study.why === "red") {
       kind = "red";
@@ -143,26 +184,54 @@ export function enrichWord(raw: RawVocabWord, dict: PronDict | null, progressOve
     mastered: entry.mastered,
     kind,
     sounded,
+    canSoundOut,
+    patterns,
+    missingPatterns,
     syllableParts: syllableStrings(sounded, raw.word),
     hintSummary,
   };
 }
 
-export function enrichVocabWords(rawWords: RawVocabWord[], dict: PronDict | null, local?: VocabProgress): PracticeWord[] {
+export function enrichVocabWords(
+  rawWords: RawVocabWord[],
+  dict: PronDict | null,
+  local?: VocabProgress,
+  known?: ReadonlySet<string> | readonly string[],
+): PracticeWord[] {
   const localWords = local?.words ?? {};
+  const knownSet = known ? (known instanceof Set ? known : new Set(known)) : undefined;
   return rawWords.map((raw) => {
     const norm = normalizeWord(raw.norm || raw.word);
     const loc = localWords[norm];
     const useLocal = loc && loc.lastPracticed > (raw.lastPracticed || 0);
-    return enrichWord(raw, dict, useLocal ? loc : undefined);
+    return enrichWord(raw, dict, useLocal ? loc : undefined, knownSet);
   });
 }
 
-export function filterPracticeDeck(words: PracticeWord[], filter: DeckFilter): PracticeWord[] {
-  if (filter === "mastered") return words.filter((w) => w.mastered);
-  if (filter === "repeated") return words.filter((w) => !w.mastered && w.repeated);
-  if (filter === "todo") return words.filter((w) => !w.mastered);
-  return [...words];
+export function filterPracticeDeck(words: PracticeWord[], filter: DeckFilter, patternId?: string | null): PracticeWord[] {
+  let list: PracticeWord[];
+  if (filter === "mastered") list = words.filter((w) => w.mastered);
+  else if (filter === "repeated") list = words.filter((w) => !w.mastered && w.repeated);
+  else if (filter === "todo") list = words.filter((w) => !w.mastered);
+  else list = [...words];
+  if (patternId) {
+    list = list.filter((w) => w.patterns.includes(patternId) || w.pats.includes(patternId));
+  }
+  return list;
+}
+
+/** OG patterns present in `words`, in teaching order with counts, for the pattern drill picker. */
+export function availablePatterns(words: PracticeWord[]): PatternOption[] {
+  const counts = new Map<string, number>();
+  for (const w of words) {
+    const seen = new Set([...w.patterns, ...w.pats]);
+    for (const id of seen) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return PATTERNS.filter((p) => counts.has(p.id)).map((p) => ({
+    id: p.id,
+    label: p.label,
+    count: counts.get(p.id)!,
+  }));
 }
 
 /**

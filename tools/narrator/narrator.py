@@ -455,7 +455,7 @@ def heard_names(words: list[dict], book_vocab: set[str]) -> list[str]:
             continue
         best = max(spoken_names, key=lambda t: difflib.SequenceMatcher(None, b, t).ratio(), default=None)
         # Strict: a near-alike spelling of the same length, same start and end, neither word inside
-        # the other (on Zylar, looser rules paired "international" with INTERVENTION and
+        # the other (looser rules paired "international" with INTERVENTION and
         # "geographic" with GRAPHIC).
         if (
             best
@@ -468,13 +468,12 @@ def heard_names(words: list[dict], book_vocab: set[str]) -> list[str]:
             and best not in b
         ):
             found.append(b)
-    # Made-up words that are no names: a creature, an adjective. Whisper writes them in small
-    # letters, so the capitals test above never sees them: SPARKADON in the book, "sparkdon" in the
-    # transcript; "faylin" and "faylen"; "multiversial" and "multiversel" (Sample Fantasy Series:
-    # each tapped word was said by the computer voice as one "the narrator never says").
-    # A book word that is no English word and is never heard, next to a heard word that is no
-    # English word and never in the book, spelled nearly alike from the same start. Both made up:
-    # a real word heard is what the narrator said ("wandered" beside WANDERERS).
+    # Invented words that are not proper names (creatures, coined adjectives). Whisper writes them
+    # in lowercase so the capitals test above misses them (e.g. a coined word spelled slightly
+    # differently in the transcript, causing the reader to fall back to computer speech).
+    # Match a non-English book word that is never heard verbatim against a nearby non-English
+    # transcript word starting with the same letters. Both must be non-dictionary words so a real
+    # heard word is never confused with a similar book word ("wandered" beside WANDERERS).
     english = english_words()
     odd = [t for t in seen if len(t) >= 5 and t not in book_vocab and t not in english]
     for b in book_vocab:

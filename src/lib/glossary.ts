@@ -122,6 +122,18 @@ export function applyBookGlossary(
           const target = poss ? matches[0] + poss[2] : matches[0];
           w.text = replaceCore(w.text, target);
           fixed++;
+          continue;
+        }
+        // 1b) A recurring book name's last letter lost, a slanted S read as a full stop or not at all:
+        // ("VALENTIN." for VALENTINS in bold italic lettering). No word, at least five letters, and
+        // only one glossary name it is the prefix of.
+        if (dictWord || poss || lo.length < 5) continue;
+        const longer = [...glossary].filter(([g, nPages]) => nPages >= minHits && !common.has(g) && g.length === lo.length + 1 && g.startsWith(lo)).map(([g]) => g);
+        if (longer.length === 1) {
+          // The full stop after it was that letter.
+          const dot = w.text.endsWith(rawCore + ".") && !w.text.endsWith("..");
+          w.text = replaceCore(dot ? w.text.slice(0, -1) : w.text, longer[0]);
+          fixed++;
         }
       }
 

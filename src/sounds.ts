@@ -13,6 +13,7 @@ import { readLocalProfile, saveProfile, syncProfile, tickPatterns, type StoredPr
 import { loadPronDict, patternLabel, SOUNDS, studyWord, type PronDict, type SoundedWord } from "./lib/phonics";
 import { buildPhonogramPack, extractPackClips, mixToMono, PACK_RATE, processRecording, SOUND_IDS } from "./lib/phonogramrecorder";
 import { PhonogramPlayer, type SoundGroup } from "./lib/phonograms";
+import { syncPronunciations } from "./lib/pronunciations";
 import { normalizeWord } from "./lib/readinglog";
 import { resolveTestWords, SOUND_GROUPS, type TestWordEntry } from "./lib/soundtest";
 import { DEFAULT_SPEECH, speak, stopSpeaking, type SpeechSettings } from "./lib/speech";
@@ -61,7 +62,7 @@ function getAudioContext(): AudioContext | null {
 
 function readSpeechSettings(): SpeechSettings {
   try {
-    const raw = localStorage.getItem("read-aloud-settings");
+    const raw = localStorage.getItem("read-aloud.reader.v1");
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SpeechSettings>;
       return {
@@ -883,6 +884,7 @@ async function init(): Promise<void> {
     fetch("/api/phonograms/index.json", { cache: "no-cache" }).then((r) => r.ok).catch(() => false),
     PhonogramPlayer.load(),
     syncProfile().catch(() => ({ profile, onServer: false })),
+    syncPronunciations().catch(() => null),
   ]);
   dict = loadedDict;
   hasServerPack = serverCheck;

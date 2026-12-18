@@ -192,7 +192,7 @@ export interface PendingEdits {
 }
 
 // v2 added rev; v1 fixes may be in coordinates of page images that have since been cropped.
-const PENDING_PREFIX = "ebooks.pageEdits.v2.";
+const PENDING_PREFIX = "read-aloud.pageEdits.v2.";
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 

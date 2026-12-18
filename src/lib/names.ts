@@ -40,6 +40,44 @@ export function findNames(sentences: string[][]): Set<string> {
   return names;
 }
 
+export interface SuggestedName {
+  norm: string;
+  shown: string;
+  taps: number;
+}
+
+/**
+ * Find likely character and place names from reading events: non-dictionary words
+ * tapped at least `minTaps` times that haven't already been marked as a name or not-a-name.
+ */
+export function suggestNames(
+  events: readonly { type: string; demo?: boolean; norm?: string; word?: string }[],
+  inDict: (norm: string) => boolean,
+  lists: { names: readonly string[]; notNames: readonly string[] },
+  minTaps = 3,
+): SuggestedName[] {
+  const known = new Set([...lists.names, ...lists.notNames].map((s) => s.toLowerCase()));
+  const counts = new Map<string, { taps: number; shown: string }>();
+  for (const e of events) {
+    if (e.demo || e.type !== "tap" || !e.norm) continue;
+    const norm = e.norm;
+    if (!/^[a-z]{3,}$/.test(norm) || NOT_NAMES.has(norm) || known.has(norm) || inDict(norm)) continue;
+    const raw = (e.word ?? norm).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
+    const nice = raw && raw !== raw.toUpperCase() && raw !== raw.toLowerCase() ? raw : norm[0].toUpperCase() + norm.slice(1);
+    const cur = counts.get(norm);
+    if (cur) {
+      cur.taps++;
+      if (raw && raw !== raw.toUpperCase() && raw !== raw.toLowerCase()) cur.shown = raw;
+    } else {
+      counts.set(norm, { taps: 1, shown: nice });
+    }
+  }
+  return [...counts.entries()]
+    .filter(([, v]) => v.taps >= minTaps)
+    .map(([norm, v]) => ({ norm, shown: v.shown, taps: v.taps }))
+    .sort((a, b) => b.taps - a.taps || a.norm.localeCompare(b.norm));
+}
+
 const SENTENCE_END = /[.!?…]["'”’)]*$/;
 
 /** Page books: each speech bubble or paragraph, split into sentences at end punctuation. */

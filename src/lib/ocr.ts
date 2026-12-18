@@ -1,5 +1,6 @@
 import { createWorker, PSM, type Worker, type Page } from "tesseract.js";
 import {
+  bubbleEdgeScraps,
   bubbleText,
   fixComicLettering,
   groupBubbles,
@@ -220,16 +221,15 @@ export function mergeReads(primary: LineBox[], other: LineBox[], isWord: IsWord,
   const worthAdding = (o: WordBox) => (o.confidence >= 60 && (isWord(o.text) || o.confidence >= 75)) || sure(o);
   /**
    * The words of the other read that share out one word box of the first read: tight lettering
-   * read as one word by one read and as its two or three words by another. White
-   * on teal: "THEPROFESSORIS" against "THEPROFESSOR" "IS", and "AND" given a box over all of
-   * "AND SO IS" against "AND" "SO" "IS". The wide box won, the words inside it counted as pieces
-   * of it and were dropped, and a tap on "SO" said "and". Taken only when the first read's word
-   * is no word and the others spell exactly its letters, or when one of the others is the same
-   * word in a much narrower box (so the box was too wide for its word), and every one of them
-   * is a word worth adding by itself. Not when the first read has one of those words itself,
-   * beside the wide box (the word would be there twice: "if if you you"),
-   * and a name is not cut into scraps: the pieces of a non-word are real words, or long
-   * ("Tessa!" stayed whole against "Tes" "Sa").
+   * read as one word by one read and as its two or three words by another (e.g. "THETEACHERIS"
+   * against "THETEACHER" "IS", or "AND" given a wide box spanning "AND SO IS"). The wide box
+   * won, the words inside it counted as pieces of it and were dropped, and a tap on "SO" said
+   * "and". Taken only when the first read's word is no word and the others spell exactly its
+   * letters, or when one of the others is the same word in a much narrower box (so the box was
+   * too wide for its word), and every one of them is a word worth adding by itself. Not when
+   * the first read has one of those words itself, beside the wide box (the word would be there
+   * twice: "if if you you"), and a name is not cut into scraps: the pieces of a non-word are
+   * real words, or long (e.g. a name stays whole against two 2-3 letter fragments).
    */
   const mine = primary.flatMap((l) => l.words);
   const sharedOut = (w: WordBox): WordBox[] | null => {
@@ -263,8 +263,8 @@ export function mergeReads(primary: LineBox[], other: LineBox[], isWord: IsWord,
       let bestO = 0.3;
       for (const o of others) {
         const ov = overlap(w, o);
-        // Not a word whose box reaches over two lines: it is the word of the other line ("ANNOUNCED"
-        // in a box over "MARCUS" too, would have replaced "MARCUS").
+        // Not a word whose box reaches over two lines: it belongs to the adjacent line and would
+        // otherwise overwrite this line's word.
         if (ov > bestO && (!caps || o.y1 - o.y0 <= (w.y1 - w.y0) * 1.6)) {
           best = o;
           bestO = ov;
@@ -324,8 +324,7 @@ export function mergeReads(primary: LineBox[], other: LineBox[], isWord: IsWord,
   for (const o of others) {
     if (used.has(o) || ((o.confidence < 60 || (!isWord(o.text) && o.confidence < 75)) && !sure(o))) continue;
     // Nor a piece of a word the first read has ("p" of "photographic", read on its own). A first-read
-    // box far taller than the word, reaching over the line above or below, holds no other line's word
-    // ("ANNOUNCED" read by the sparse read with a box over "MARCUS" too hid "MARCUS"),
+    // box far taller than the word, reaching over the line above or below, holds no other line's word,
     // unless it is that same word, near enough ("gove" in a box two lines tall and "gave").
     const area = (o.x1 - o.x0) * (o.y1 - o.y0);
     const oh = o.y1 - o.y0;
@@ -442,7 +441,7 @@ export function findBubbles(bmp: ImageBitmap, box = contentBox(bmp, 4)): FoundBu
         return (cx >= k.x0 && cx <= k.x1 && cy >= k.y0 && cy <= k.y1) || (kx >= b.x0 && kx <= b.x1 && ky >= b.y0 && ky <= b.y1);
       });
       // Found at the first size only by its lettering on black, and here as a whole black box:
-      // the box is the better crop (caption, its "Focus." clipped to "Foc").
+      // the box is the better crop (avoids clipping the last letters of a caption).
       if (same.length && !f.blackFill && !f.greyFill && same.every((k) => k.blackFill || k.greyFill)) {
         for (const k of same) found.splice(found.indexOf(k), 1);
         found.push(f);
@@ -563,7 +562,7 @@ export function bubbleCrop(
 
 /**
  * Whiten dark marks that touch the blanked-out area: what is left of the
- * bubble outline, soft drop shadows ("Ahem."), spiky burst edges,
+ * bubble outline, soft drop shadows, spiky burst edges,
  * or a tail stub. These hug the blanked area or wrap around the bubble's perimeter;
  * a letter that merely touches it (where two bubbles were split apart) has most of
  * its ink further in, and stays.
@@ -614,7 +613,7 @@ function clearEdgeInk(ctx: OffscreenCanvasRenderingContext2D, w: number, h: numb
     const cw = cx1 - cx0 + 1;
     const ch = cy1 - cy0 + 1;
     // A hollow soft-grey ring wrapping most of the crop (virtually no black ink) is a
-    // bubble drop shadow ("Ahem."), never a black outline or lettering.
+    // bubble drop shadow, never a black outline or lettering.
     const shadowRing = cw > w * 0.65 && ch > h * 0.65 && comp.length < cw * ch * 0.45 && veryDark < comp.length * 0.05;
     if (hugging > comp.length * 0.6 || shadowRing) for (const p of comp) d.set([255, 255, 255], p * 4);
   }
@@ -760,7 +759,7 @@ async function readGrid(pool: Pool, bmp: ImageBitmap, grid: Grid, up: number, da
             const ls = linesFrom(d, 1).map((l) => l.words.filter((t) => t.confidence >= 20)).filter((l) => l.length);
             const words = ls.flat();
             return {
-              // A narrow cell wraps mid-number or mid-word ("$22,85 / 4", "Effectiv / e Rate").
+              // A narrow cell wraps mid-number or mid-word ("$12,34 / 5", "Averag / e Cost").
               text: ls.map((l) => l.map((t) => t.text).join(" ")).reduce((a, b) => (a ? joinWrapped(a, b, isWord) : b), ""),
               conf: words.length ? words.reduce((s, t) => s + t.confidence, 0) / words.length : 100,
             };
@@ -933,8 +932,8 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   const soWords = new Set<WordBox>();
   /** Marks read as letters and dropped as art (see OcrPageResult.art). */
   const art: WordBox[] = [];
-  // Stylized's lettering is on every balloon he speaks on a page, but a short balloon can show too
-  // little of it ("NOW THAT IT IS MENDED..." gave one sign, "THRT"): each
+  // Stylized display lettering (A read as R, D as P/V) usually repeats across balloons on a page,
+  // but a short balloon can show too few signs on its own ("THRT"): each
   // region's reads wait until every region has said whether its own reads show the lettering.
   const stylizedVotes: boolean[] = [];
   let invertedWaiting = regions.length;
@@ -1007,20 +1006,20 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     // A contraction missing its apostrophe is kept with it put back ("HELL" read with
     // almost no confidence → "HE'LL"), and a bar read for a plain capital I becomes I;
     // linesFrom hands the filter a fresh word, so it can be changed here.
-    // Words joined by an ellipsis read as one token ("Hmm...Milo's", "Sooooo...where") are no
-    // dictionary word, and Tesseract reads them unsure (30-49 on a black caption),
+    // Words joined by an ellipsis read as one token ("Hmm...maybe", "Sooooo...where") are no
+    // dictionary word, and Tesseract reads them unsure (30-49 on a dark caption),
     // so a caption box or a merge of reads dropped its whole first line. Read the
     // same way by two or more of the reads, with a real word in it, it is the lettering:
     // marks in art don't come out as the same word read after read. A long real word is the
-    // same: "consequences," read at 31, 40 and 31 by three reads of a black
-    // caption was dropped, and the line read "Whatever the it's wrong".
+    // same: a long word read at ~30-40 by three reads of a dark caption was dropped unless
+    // multi-read agreement rescues it.
     // A W read as a bracket and a letter ("(VORRIED") is repaired in every read first, so reads
     // that misread it differently still agree on the word.
     const raw = reads.map(({ d, c }) => linesFrom(d, c.up, c.sx, c.sy).flatMap((l) => l.words));
     for (const w of raw.flat()) w.text = parenAsW(w.text, isWord) ?? jAsU(w.text, isWord) ?? w.text;
     // A slanted "!" closing the bubble, read as an S by one read and as a comma or an apostrophe
-    // by two or more others ("WE FOUND THE HIDDEN TRAIL!" read "TRAILS" over "TRAIL,",
-    // "TRAIL,", "TRAIL’"): it is the "!". (Mended in `keep`.)
+    // by two or more others ("TRAIL!" read "TRAILS" over "TRAIL,", "TRAIL’"): it is the "!".
+    // (Mended in `keep`.)
     const bangs: WordBox[] = [];
     {
       const lasts = raw.map((ws) => ws[ws.length - 1]).filter(Boolean);
@@ -1044,14 +1043,14 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       if (!longWord && (parts.length < 2 || parts.some((p) => p.replace(/['’]/g, "").length < 2) || !parts.some((p) => isWord(p)))) return false;
       return agree >= 2;
     };
-    // Stylized's black balloons (A read as R, D as P or V): their words mended before the reads are
-    // weighed, so "VARE," at 66 is "DARE," and is kept like any real word ("IF YOU DARE").
+    // Stylized white-on-black balloons (A read as R, D as P or V): mend their words before reads are
+    // weighed, so "VARE," at 66 is "DARE," and is kept like any real word.
     // Two such words in one read show the lettering, or one a single letter from a word ("VARE"):
     // a lone word two letters from one ("FRPES", a word read short, is not "FADES")
     // shows nothing.
-    // A last Y mended to D shows nothing by itself: a stray read of a dark patch ("NERY" by a
-    // jacket's button) mends to a word as readily. (It still counts as one letter
-    // off once another balloon shows the lettering: "YOU SHOULY KNOW".)
+    // A last Y mended to D shows nothing by itself: a stray read of a dark patch ("NERY" off
+    // background art) mends to a word as readily. (It still counts as one letter
+    // off once another balloon shows the lettering: "SHOULY" → "SHOULD".)
     const lastYOnly = (c: string, t: string) => /Y$/.test(c) && t.length === c.length && c.slice(0, -1) === t.slice(0, -1);
     const invertedSign = (w: WordBox): number => {
       const c = w.text.replace(/[^\p{L}]/gu, "");
@@ -1090,14 +1089,13 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     // Only a word with that lettering's own misreads (an R for an A, a P or V for a D): an N for
     // an H alone is left to the page's mending, which knows "NEEL" is "NEED" ("WE HEEL YOU").
     const mendable = (w: WordBox) => /[RPV]|Y$/.test(w.text.replace(/[^\p{L}]/gu, ""));
-    // Stylized's bold lettering reads unsure, but a word two or more reads give the same once
-    // mended is his word: "OLP" at 7, 32 and 0 is "OLD" ("HE FOUND AN OLD MAP").
+    // Stylized bold lettering reads unsure, but a word two or more reads give the same once
+    // mended is real: "OLP" at low confidence across three reads is "OLD".
     const mended = (t: string) => rareRForA(t) ?? swapRA(t, isWord) ?? t;
     const mendedSure = (w: WordBox) => {
       const core = w.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
       if (!stylized || core.length < 3 || !isWord(core)) return false;
-      // (A read's box may reach over two lines and still hold the word: "PEFENPERS," over "TOO LATE,
-      // DEFENDERS.")
+      // (A read's box may reach over two lines and still hold the word.)
       const holds = (o: WordBox) => overlap(o, w) > 0.5 || within(o, w) >= 0.8 * (w.x1 - w.x0) * (w.y1 - w.y0);
       const agree = raw.filter((ws) => ws.some((o) => holds(o) && same(mended(o.text)) === same(w.text) && mended(o.text) !== o.text)).length;
       return agree >= 2;
@@ -1113,9 +1111,9 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       return raw.filter((ws) => ws.some((o) => alike(o) && overlap(o, w) > 0.5)).length >= 3;
     };
     // A short word one read has unsurely where two other reads or more have only some of its
-    // letters, in capitals ("N", "NN" for the "IN" of "ONE MAN IN PARTICULAR"):
+    // letters, in capitals ("N", "NN" for "IN"):
     // those reads saw lettering there too, and lost a letter of it. Only in a line of words
-    // read surely, though, not alone in the art ("THE HE" on a skyscraper).
+    // read surely, though, not alone in background art.
     const partlySeen = (w: WordBox) => {
       const t = w.text.replace(/[^\p{L}]/gu, "");
       if (!/^\p{Lu}{2,3}$/u.test(t) || !isWord(t)) return false;
@@ -1128,15 +1126,13 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
         Math.abs((o.y0 + o.y1) / 2 - cy) < 0.6 * h && Math.max(o.x0 - w.x1, w.x0 - o.x1) < 3 * h));
       return inLine && raw.filter((ws) => !ws.includes(w) && ws.some(part)).length >= 2;
     };
-    // A lone digit one read made of a mark another read has inside a word ("4" for the "!" of
-    // "DYLAN!") or that two other reads have as the bubble's outline ("/", "\\") is no word
-    // ("DYLAN! 4 HELP", "4 WELCOME TO CABIN FOUR").
+    // A lone digit one read made of a mark another read has inside a word ("4" for a trailing "!")
+    // or that two other reads have as the bubble's outline ("/", "\\") is no word.
     const strayDigit = (w: WordBox) => {
       if (!/^\p{N}$/u.test(w.text)) return false;
       const area = (w.x1 - w.x0) * (w.y1 - w.y0);
       const others = raw.filter((ws) => !ws.includes(w));
-      // (Not a read that has a mark of its own there too: its word's box only ran over it, "AFTER I
-      // BEAT" with an "I" read "1".)
+      // (Not a read that has a mark of its own there too: e.g. an "I" read as "1".)
       return others.some((ws) => ws.some((o) => /\p{L}{2}/u.test(o.text) && within(o, w) >= 0.8 * area) &&
           !ws.some((o) => !/\p{L}{2}/u.test(o.text) && within(o, w) >= 0.5 * area)) ||
         others.filter((ws) => ws.some((o) => /^[/\\|]+$/.test(o.text) && overlap(o, w) > 0.5)).length >= 2;
@@ -1158,22 +1154,21 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       // A lone bold I read as a T by most reads, narrower than a T, where another read has the "I"
       // ("AND T DIDN'T").
       if (/^T$/.test(w.text) && w.x1 - w.x0 < 0.6 * (w.y1 - w.y0) && raw.some((ws) => !ws.includes(w) && ws.some((o) => o.text === "I" && overlap(o, w) > 0.5))) w.text = "I";
-      // A slanted bold I read as a slash: "/S" is "IS" ("THIS /S AN EMERGENCY").
+      // A slanted bold I read as a slash: "/S" is "IS" ("THIS /S GREAT").
       const slashed = w.text.match(/^\/(\p{Lu}+)([^\p{L}]*)$/u);
       if (slashed && isWord("I" + slashed[1]) && !isWord(slashed[1])) w.text = "I" + slashed[1] + slashed[2];
       // An A beside a dark balloon's outline read as its left stroke: "\\RE" is "ARE";
-      // not before one letter, a stroke of art and a letter ("\\N" by a teddy's eye).
+      // not before one letter, which can be a stroke of art and a letter ("\\N").
       const stroked = w.text.match(/^\\(\p{Lu}{2,})([^\p{L}]*)$/u);
       if (stroked && isWord("A" + stroked[1])) w.text = "A" + stroked[1] + stroked[2];
       if (bangs.some((b) => b.text === w.text && overlap(b, w) > 0.5)) w.text = w.text.slice(0, -1) + "!";
       // A slanted capital I read surely as a slash ("/ do not!") stays until
       // the words around it are known: see slantAsSlash below.
-      // Only right before a word on its line: a slash out at the bubble's edge is its outline
-      // (one page got "idea. I Eleanor" from one).
+      // Only right before a word on its line: a slash out at the bubble's edge is its outline.
       if (w.text === "/" && w.confidence >= 80) {
         const h = w.y1 - w.y0;
         // A word space away at most, and as tall as that word: the bubble's edge or tail stands
-        // further off or taller ("I Maybe that's what...", "I Yeah, but...").
+        // further off or taller.
         const before = raw.some((ws) =>
           ws.some((o) => {
             const oh = o.y1 - o.y0;
@@ -1201,7 +1196,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     const coreOf = (w: WordBox) => w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
     const readWords = new Map(reads.map((rd) => [rd, linesFrom(rd.d, rd.c.up, rd.c.sx, rd.c.sy).flatMap((l) => l.words)]));
     // A name ("ZYLAR") is no dictionary word, but two or more reads reading it the same say it is
-    // a word: otherwise a read that split it into a word and a letter ("PER Y.") scored higher.
+    // a word: otherwise a read that split it into a word and a letter scored higher.
     // By its letters: "GREENFI/ELD," read alike three times is the place name.
     const lettersKey = (w: WordBox) => w.text.replace(/[^\p{L}]/gu, "");
     const readsWith = new Map<string, number>();
@@ -1267,8 +1262,8 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       }
     }
     // A word some reads have in two pieces and others whole can come out twice, each piece taking
-    // the whole word ("WHETHER WHETHER YOU SURVIVE": "WHE" "THER" twice, "WHETHER"
-    // twice). Side by side, the same word, and one read's box of it spans both: one word.
+    // the whole word ("WHETHER WHETHER": "WHE" "THER" twice). Side by side, the same word, and
+    // one read's box of it spans both: one word.
     for (const l of lines)
       l.words = l.words.filter((w, i) => {
         const next = l.words[i + 1];
@@ -1281,7 +1276,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
         return !whole;
       });
     // A few words, every one unsure and no two reads alike on any: texture read as letters ("PTT LIE"
-    // from ice, other reads "PNT Ld", "Pi Ls").
+    // off background texture, other reads "PNT Ld", "Pi Ls").
     {
       const kept = lines.flatMap((l) => l.words);
       // By letters only: a sound with marks round it read "#SOB¢", "7SOB¢" and "SOB §" is alike.
@@ -1347,9 +1342,9 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       }
     }
     // A word whose front (or end) every kept read lost to a misread piece beside it, where another
-    // read's piece there makes it whole: "OFS" "TROY", one read "DES]" "TROY" ("TO DESTROY HIM.",
-    // the bold italic DES read as OFS). The piece and the word touch, the whole is a real
-    // word of six letters or more, and the kept piece is no word. (caps)
+    // read's piece there makes it whole (e.g. "OFS" "TROY" vs "DES]" "TROY" for "DESTROY").
+    // The piece and the word touch, the whole is a real word of six letters or more, and the kept
+    // piece is no word. (caps)
     for (const l of caps ? lines : [])
       for (let i = 0; i + 1 < l.words.length; i++) {
         const [a, b] = [l.words[i], l.words[i + 1]];
@@ -1375,8 +1370,8 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     if (caps) {
       const kept = lines.flatMap((l) => l.words);
       const free = (o: WordBox) => !kept.some((w) => overlap(w, o) > 0.1 || within(o, w) > 0.5 * (o.x1 - o.x0) * (o.y1 - o.y0));
-      // Or a real word three reads have letter for letter, however unsure ("BUT" at 0 three times on
-      // its own line over "IT'S TIME TO" in a black balloon).
+      // Or a real word three reads have letter for letter, however unsure (e.g. "BUT" at 0 three
+      // times on its own line in a dark balloon).
       const readAlike = (o: WordBox) => raw.filter((ws) => ws.some((x) => x.text === o.text && overlap(x, o) > 0.5)).length;
       const gapWords = raw
         .flat()
@@ -1423,10 +1418,9 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
         if (near) w.text = w.text.replace(c, mended(near));
       }
 
-    // A coloured patch can be art (a highlight on hair, an eye): lettering sits inside its box
-    // with room round it, so a word filling the patch to two of its edges was read off the art
-    // ("of" on a character's hair). And a lone word read unsurely there is art too ("walk"
-    // off an eye): a caption is several words, or read surely.
+    // A coloured patch can be art (a highlight or shape): lettering sits inside its box
+    // with room round it, so a word filling the patch to two of its edges was read off the art.
+    // And a lone word read unsurely there is art too: a caption is several words, or read surely.
     if (r.tinted || r.paleInk) {
       const R = { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy };
       const edges = (w: WordBox) =>
@@ -1437,10 +1431,9 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       if (all.length === 1 && all[0].confidence < 60) lines = [];
     }
     // A lone non-word read unsurely, and differently by every read, is a sound effect drawn in
-    // the art or a mark, not lettering: "TREMBLE" drawn over the art read "TR,",
-    // "TR," and "Tet.", and a tap on it said "Tet". Lettering reads the same letters read after
+    // the art or a mark, not lettering. Lettering reads the same letters read after
     // read, give or take its punctuation ("WOO-+HOO!", "WOO-HOO/", "WOO-HOO!"). Likewise a short
-    // one alone on a line of a box ("Ld" off the strip of coloured tiles over a caption).
+    // one alone on a line of a box ("Ld" off a decorative border).
     const lettersOf = (t: string) => t.replace(/[^\p{L}]/gu, "").toLowerCase();
     const unsureMark = (w: WordBox) =>
       w.confidence < 60 && !isWord(w.text) && raw.filter((ws) => ws.some((o) => lettersOf(o.text) === lettersOf(w.text))).length < 2;
@@ -1527,22 +1520,21 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
           if (longer) w.text = longer.text;
         }
     }
-    // A mark a quarter the height of the lettering, read as a letter or a digit, is no word: the
-    // "2" in "BREAK 2 CAMP AT ONCE" was a speck 3 px tall between lines 12 px tall.
+    // A mark a quarter the height of the lettering, read as a letter or a digit, is no word (e.g.
+    // a 3 px speck read as "2" between 12 px lines).
     const tall = median(lines.flatMap((l) => l.words.filter((w) => w.text.replace(/[^\p{L}\p{N}]/gu, "").length >= 3).map((w) => w.y1 - w.y0)));
     if (tall > 0) {
       for (const l of lines) l.words = l.words.filter((w) => w.text.replace(/[^\p{L}\p{N}]/gu, "").length > 2 || !/[\p{L}\p{N}]/u.test(w.text) || w.y1 - w.y0 >= 0.4 * tall);
-      // Nor is a bar several lines tall an "I": the bubble's own edge ("Only I the judges").
+      // Nor is a bar several lines tall an "I": the bubble's own edge.
       for (const l of lines) l.words = l.words.filter((w) => !/^[^\p{L}\p{N}]*I[^\p{L}\p{N}]*$/u.test(w.text) || w.y1 - w.y0 <= 2.2 * tall);
       // Nor a bar under two-thirds of the lettering's height: a capital I is as tall as the capitals
-      // ("YOU'VE ALREADY I BEEN GONE", a 5 px tick beside 11 px lettering).
+      // (a 5 px tick beside 11 px lettering).
       if (caps) for (const l of lines) l.words = l.words.filter((w) => !/^[^\p{L}\p{N}]*I[^\p{L}\p{N}]*$/u.test(w.text) || w.y1 - w.y0 >= 0.65 * tall);
       lines = lines.filter((l) => l.words.length);
     }
     // A bubble's outline or tail at its left or right edge, read as a lone "I" or "A" at the end of a
-    // line: "BACK I TO MY FAMILY" (a bar on the edge a little taller than the line),
-    // "GOING TO A BE LATE" (the tail's root, a line's width from the words). An "I" level
-    // with the word beside it, or an "A" a word space from it, is lettering. (caps)
+    // line (a bar on the edge slightly taller than the line, or the tail's root a line's width away).
+    // An "I" level with the word beside it, or an "A" a word space from it, is lettering. (caps)
     if (caps) {
       const [ex0, ex1] = [r.x0 / ds + ox, r.x1 / ds + ox];
       const all = lines.flatMap((l) => l.words);
@@ -1585,7 +1577,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       }
     }
     // A word one read alone had, lying outside the bubble's shape, is a cut-off neighbour's
-    // lettering inside the box ("RA" of "RACE?" beside "DIVE-BOMBED"). (caps)
+    // lettering inside the box. (caps)
     if (caps) {
       for (const l of lines) l.words = l.words.filter((w) => inShape(w) || raw.filter((ws) => ws.some((o) => overlap(o, w) > 0.3 && lettersOf(o.text) === lettersOf(w.text))).length >= 2);
       lines = lines.filter((l) => l.words.length);
@@ -1599,9 +1591,9 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
           soWords.add(w);
         }
       }
-    // A black balloon found by its white lettering is read only when lettered in capitals (Stylized's).
-    // A novel's black captions in small letters it found with their ends clipped
-    // ("Dig deep. Foe" for "Focus."); those read as before, from the whole-page reads.
+    // A black balloon found by its white lettering is read only when lettered in capitals.
+    // Lowercase dark captions can otherwise have their ends clipped; those read from the
+    // whole-page reads instead.
     if ((r.blackFill || r.greyFill) && !caps) return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines: [] as typeof lines, sawText: false, dAsP: false, aAsRWords: [] as string[], inShape, caps, pieces: [] as WordBox[], raw: [] as typeof raw, alts: [] as WordBox[], stylized: false, inverted: Boolean(r.inverted), paleInk: Boolean(r.paleInk), owns, dropped: true };
     return { region: { x0: r.x0 / ds + ox, y0: r.y0 / ds + oy, x1: r.x1 / ds + ox, y1: r.y1 / ds + oy }, lines, sawText, dAsP, aAsRWords, inShape, caps, pieces: asidePieces, raw, alts: extraAlts, stylized, inverted: Boolean(r.inverted), paleInk: Boolean(r.paleInk), owns };
   });
@@ -1786,7 +1778,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   const outside: WordBox[] = [];
   for (const w of extra) {
     const home = regionOf(w);
-    // A word the page reads give one of Stylized's balloons is mended like the balloon's own reads
+    // A word the page reads give a stylized A-as-R balloon is mended like the balloon's own reads
     // ("INEVITRBLE." read alike by both page reads, where the balloon's reads lost the line).
     if (home?.stylized && /[RPV]|Y$/.test(w.text.replace(/[^\p{L}]/gu, ""))) w.text = rareRForA(w.text) ?? swapRA(w.text, isWord) ?? w.text;
     if (home) home.lines.push({ words: [w], x0: w.x0, y0: w.y0, x1: w.x1, y1: w.y1 });
@@ -1795,8 +1787,8 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
 
   // Overlapping bubbles can still arrive as one region, read across both columns;
   // cut lines at wide gaps and regroup, so each bubble keeps its own words.
-  // A word box over two lines ("REVENGE" and "AGAINST" reaching down over "ME.")
-  // gives up a line found under or over it by unreadLetters, so the lines read in order.
+  // A word box over two lines gives up a line found under or over it by unreadLetters,
+  // so the lines read in order.
   for (const b of bubbleResults) {
     const ws = b.lines.flatMap((l) => l.words);
     const lh = median(ws.map((w) => w.y1 - w.y0));
@@ -1816,7 +1808,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   bubbles.push(...groupBubbles(splitLinesAtGaps(joinLines(loose), pageCaps)));
   // A small bubble inside a bigger one, each word of it a copy of the bigger one's word at its place
   // or on one of its lines: a sliver region over the bubble's side read words the bubble's own read
-  // missed ("THAT AWAY" inside "PUT THE HEAVY CRATE AWAY..."). Its words go into their lines.
+  // missed. Its words go into their lines.
   for (const small of [...bubbles]) {
     if (small.words.length > 4) continue;
     const area = (b: Box) => (b.x1 - b.x0) * (b.y1 - b.y0);
@@ -1833,8 +1825,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       return c.length >= 2 && isWord(c);
     };
     // Or two real words or more, a word space or two from the bubble's own word on their line: the
-    // rest of a line the bubble's read stopped short of ("~sigh~ SURE YOU DID, CLEVER FOX.", its
-    // "YOU DID," from the page read made a bubble of its own).
+    // rest of a line the bubble's read stopped short of, rescued into its own bubble by a page read.
     const near = (w: WordBox) => onLine(w).some((o) => Math.max(o.x0 - w.x1, w.x0 - o.x1) <= 2 * (w.y1 - w.y0));
     const rest = small.words.length >= 2 && small.words.some(near);
     if (!small.words.every((w) => copy(w) || (fits(w) && real(w))) || small.words.every(copy) || (!small.words.some(copy) && !rest)) continue;
@@ -1854,7 +1845,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   const capsPage = pageLetters.length > 20 && pageLetters.replace(/[^\p{Lu}]/gu, "").length / pageLetters.length > 0.75;
   // Lettering whose D reads as P shows it in non-words ("KINGPOM"); on such a page a rare
   // real word is the misread too ("PARE" → "DARE").
-  // Lettering whose A reads as R ("SPERK", "SERRCH": Stylized's balloons) reads its D as P too.
+  // Lettering whose A reads as R ("SPERK", "SERRCH") reads its D as P too.
   const aAsRWords = new Set(bubbleResults.flatMap((b) => b.aAsRWords));
   const aAsR = capsPage && (aAsRWords.size >= 2 || [...aAsRWords].some((t) => t.length >= 5));
   const dAsP = capsPage && (aAsR || bubbleResults.some((b) => b.dAsP));
@@ -1894,7 +1885,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   // A c read as e (or e as c) that the close-up didn't fix either ("merey" for "mercy"), or rn
   // as m ("eoncems" for "concerns"), or an h as n ("pnotographic"), or an a as o ("gove").
   for (const b of bubbles) for (const w of b.words) w.text = swapCE(w.text, isWord) ?? swapRNM(w.text, isWord) ?? swapHN(w.text, isWord) ?? swapOA(w.text, isWord) ?? w.text;
-  // Roman numeral "III" read as "Ill" after a capitalised name ("Pont Alexandre Ill").
+  // Roman numeral "III" read as "Ill" after a capitalised name ("King Henry Ill").
   // In lettering with small letters: slanted "I" and "!" read as a slash, "I'll" read "Ill".
   if (!capsPage)
     for (const b of bubbles)
@@ -1917,7 +1908,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
   for (const b of bubbles) b.words.forEach((w, i) => (w.text = romanThree(w.text, b.words[i - 1]?.text) ?? w.text));
   // A drawn-out word read as digits ("500000...Where" for "Sooooo...where").
   for (const b of bubbles) for (const w of b.words) w.text = digitsAsLetters(w.text) ?? w.text;
-  // A bare-bar capital I read as a small l ("l...l was just trying", "lzzy").
+  // A bare-bar capital I read as a small l ("l...l think so", "lvan").
   for (const b of bubbles) for (const w of b.words) w.text = ellAsI(w.text, isWord, w.confidence) ?? w.text;
   // A balloon the detector missed can have only its first line in the
   // whole-page reads. Look below short runs for another centred line in
@@ -1958,7 +1949,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     }
     checkComicBoxes(bubbles, pageReadWords, isWord);
   }
-  // An e-reader status bar ("Page 11 of 452 · 0%") along the bottom is not lettering.
+  // An e-reader status bar ("Page 12 of 200 · 6%") along the bottom is not lettering.
   const statusBar = (b: Bubble) => b.y0 > height * 0.85 && isPageNumberLine(b.words.map((w) => w.text).join(" "));
   // On a page lettered in capitals, a bubble of only lowercase words is texture in the art ("flat").
   const lowercaseScrap = (b: Bubble) => capsPage && b.words.every((w) => !/\p{Lu}/u.test(w.text));
@@ -1987,15 +1978,37 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       const inLine = b.words.some((o) => o !== w && Math.min(o.y1, w.y1) - Math.max(o.y0, w.y0) > 0.6 * (o.y1 - o.y0));
       // Keep a word lying inside the box of the word before it.
       if (b.words.some((o) => line(w, o) && o.x0 < w.x0 && Math.min(o.x1, w.x1) - w.x0 > 0.5 * (w.x1 - w.x0))) return true;
-      if (n > 1 && inLine && isWord(w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))) return true;
+      // Unless very unsure and far taller (a bubble tail beside the line's end read as a short word).
+      if (n > 1 && inLine && isWord(w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")) && !(w.confidence < 50 && h >= 1.6 * mid)) return true;
       // Reported as art so a re-read doesn't put the old read's copy back.
       const scrap = edge && (w.confidence < 65 || (n === 1 && h >= 1.6 * mid));
       if (scrap) art.push(w);
       return !scrap;
     });
   }
+  // The bubble's tail or outline read as a short word at its first or last word (bubbleEdgeScraps).
+  for (const b of capsPage ? bubbles : []) {
+    const scraps = bubbleEdgeScraps(b.words);
+    if (!scraps.length) continue;
+    art.push(...scraps);
+    b.words = b.words.filter((w) => !scraps.includes(w));
+  }
+  // A word's end read again over it, half a line above, as a word of its own in bold italics.
+  // Non-dictionary suffix lying directly over the longer word it ends.
+  for (const b of capsPage ? bubbles : [])
+    b.words = b.words.filter((w, i) => {
+      const next = b.words[i + 1];
+      const a = w.text.replace(/[^\p{L}]/gu, "").toLowerCase();
+      if (!next || a.length < 3 || isWord(a)) return true;
+      const n = next.text.replace(/[^\p{L}]/gu, "").toLowerCase();
+      const h = Math.max(w.y1 - w.y0, next.y1 - next.y0);
+      const over = Math.min(w.x1, next.x1) - Math.max(w.x0, next.x0);
+      const echo = n.length > a.length && n.endsWith(a) && over >= 0.6 * (w.x1 - w.x0) && next.y0 - w.y0 >= 0 && next.y0 - w.y0 <= 1.5 * h;
+      if (echo) art.push(w);
+      return !echo;
+    });
   // A word's start read again as a word of its own, its box over the word's: "A" over "AN"
-  // ("HE'S A AN INVENTOR"). The overlapping piece goes.
+  // ("A AN APPLE"). The overlapping piece goes.
   for (const b of capsPage ? bubbles : [])
     b.words = b.words.filter((w, i) => {
       const next = b.words[i + 1];
@@ -2012,7 +2025,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
       return !echo;
     });
   // Two letters of a word beside it read again as a word of their own, a word space off: "DROPPED
-  // DR BY", "ANYTHING NG WRONG", "WOULDN'T LD HURT", "MANY MO MOUNTAINS".
+  // DR BY", "ANYTHING NG HERE", "WOULDN'T LD WORK", "MANY MO MONTHS".
   // Not an everyday word ("WE WERE", "SO SOON"), which lettering says that way.
   for (const b of capsPage ? bubbles : [])
     b.words = b.words.filter((w, i) => {
@@ -2026,10 +2039,10 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
         return t.length >= 4 && t.includes(a) && gap < 1.5 * h && Math.abs((w.y0 + w.y1) / 2 - (o.y0 + o.y1) / 2) < 0.5 * h;
       });
     });
-  // The same word twice in one place: the boxes over each other ("HIS HERD HERD", "WELL, WELL,"),
-  // or one a sliver touching the other's top or bottom ("THEY KEPT IT ‘QUIET, QUIET.",
-  // "MANY "YEARS! YEARS!"). The surer one stays. A word said twice on two lines
-  // has two boxes of the lettering's height ("VERY, / VERY BAD"; "NOPE, / NOPE!").
+  // The same word twice in one place: the boxes over each other ("THE HERD HERD", "WELL, WELL,"),
+  // or one a sliver touching the other's top or bottom ("KEPT IT ‘QUIET, QUIET.",
+  // "MANY YEARS! YEARS!"). The surer one stays. A word said twice on two lines
+  // has two boxes of the lettering's height ("VERY, / VERY GOOD"; "NOPE, / NOPE!").
   // (caps)
   for (const b of capsPage ? bubbles : [])
     b.words = b.words.filter((w, i) => {
@@ -2060,8 +2073,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     if (duplicate) bubbles.splice(i, 1);
   }
   // A one-word bubble that is a word of another bubble, read again in the same place by the
-  // read of a bubble touching it ("SHE" of "YES, SHE DID OPEN THAT BOX" as a bubble of its
-  // own).
+  // read of a bubble touching it.
   for (let i = bubbles.length - 1; i >= 0; i--) {
     const [w, more] = bubbles[i].words;
     if (!w || more) continue;
@@ -2070,7 +2082,7 @@ async function readComicPage(pool: Pool, img: Blob, comicPool?: Pool, visionUrl?
     if (a && bubbles.some((b, j) => j !== i && b.words.length > 1 && b.words.some(twin))) bubbles.splice(i, 1);
   }
   // On a page lettered in capitals, a bubble of one unsure non-word three times as tall as the
-  // page's lettering is art read as letters ("NEA" from a hand on a wing).
+  // page's lettering is art read as letters ("NEA" off background art).
   const pageHs = bubbles.flatMap((b) => b.words.map((w) => w.y1 - w.y0)).sort((p, q) => p - q);
   const pageH = pageHs[pageHs.length >> 1] ?? 0;
   // A bubble of one short word five times as tall is a piece of a sound effect, however surely read;
@@ -2764,8 +2776,8 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
     else rows.push({ ...b, n: 1 });
   }
   const out: LineBox[] = [];
-  // Two letters or more: two blobs, or one as wide as two letters (bold "DO." under "ALL DEFENDERS",
-  // its D and O run together).
+  // Two letters or more: two blobs, or one as wide as two letters (bold "DO." whose D and O run
+  // together).
   for (const row of rows.filter((r) => r.n >= 2 || r.x1 - r.x0 >= 1.5 * lh)) {
     // Not beside a word already read on its row: that is a word's own stray stroke.
     const cy = (row.y0 + row.y1) / 2;
@@ -2795,8 +2807,7 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
       } else {
         sctx.drawImage(canvas, cx0, cy0, cw, ch, padX, 20, cw * k, ch * k);
       }
-      // Only the row: the foot of the line above, in its margin, made the read come back empty
-      // ("HIM." under a bold "DESTROY").
+      // Only the row: the foot of the line above, in its margin, made the read come back empty.
       const top = 20 + Math.max(0, row.y0 - 0.2 * lh - cy0) * k;
       const foot = 20 + Math.min(ch, row.y1 + 0.3 * lh - cy0) * k;
       sctx.fillRect(0, 0, sub.width, top);
@@ -2814,11 +2825,10 @@ async function unreadLetters(pool: Pool, crop: { canvas: OffscreenCanvas; sx: nu
     };
     const same = (w: WordBox, o: WordBox) => coreOf(w.text).toLowerCase() === coreOf(o.text).toLowerCase();
     // (Not the word of a box over two lines read again: its own letters count as unread, as that box
-    // says nothing of which line it read: "DEFENDERS" over "DO.".)
+    // says nothing of which line it read.)
     const again = (w: WordBox) => words.some((o) => same(w, o) && (w.x0 + w.x1) / 2 > o.x0 && (w.x0 + w.x1) / 2 < o.x1 && (w.y0 + w.y1) / 2 > o.y0 && (w.y0 + w.y1) / 2 < o.y1);
     let got = a.filter((w) => real(w) && !again(w) && (w.confidence >= 85 || b.some((o) => same(w, o) && Math.max(w.confidence, o.confidence) >= 60)));
-    // Two sizes that disagree get a third, smaller one, and a real word two of the three read alike
-    // ("HIM." under "TO DESTROY", read at 36px only).
+    // Two sizes that disagree get a third, smaller one, and a real word two of the three read alike.
     if (!got.length && a.some((w) => real(w) && !again(w))) {
       const c = await readAt(28);
       got = a.filter((w) => real(w) && !again(w) && c.some((o) => same(w, o) && Math.max(w.confidence, o.confidence) >= 60));
@@ -2844,12 +2854,12 @@ const SYMBOL_FOR_LETTERS = /[¢©®°£€¥§¬]/u;
 
 /**
  * A word a bubble read lost letters of in every way it was read ("livin" for "living", its g
- * lost to the line below; "IRRESPONS/BLE"), read again on its own as one line of ~40px
+ * lost to the line below; "UNBEL/EVABLE"), read again on its own as one line of ~40px
  * lettering. The new reading replaces it only when it is a real word with the same letters
  * plus one or two more, so names (not in the dictionary either) and other words stay as read;
- * with that check, an unsure reading is still good enough ("IRRESPONSIBLE..." at 41).
- * An initial read as another capital ("I. REX") is read again with the word after it
- * ("T. REX"). Light lettering on a dark caption box is turned dark on white first.
+ * with that check, an unsure reading is still good enough.
+ * An initial read as another capital ("I. SMITH") is read again with the word after it
+ * ("J. SMITH"). Light lettering on a dark caption box is turned dark on white first.
  */
 async function secondLook(
   pool: Pool,
@@ -2858,7 +2868,7 @@ async function secondLook(
   isWord: IsWord,
   scrapWords: WordBox[],
   onDark: (w: WordBox) => boolean,
-  /** The page's own mending of its lettering (Stylized's A read as R), for words read close up. */
+  /** The page's own mending of its stylized lettering (A read as R), for words read close up. */
   mend?: (t: string) => string | null,
 ): Promise<void> {
   const words = groups.flat();
@@ -2924,8 +2934,8 @@ async function secondLook(
       .map((r) => ({ ...r, x0: sx + (r.x0 - padX) / up, x1: sx + (r.x1 - padX) / up, y0: sy + (r.y0 - 20) / up, y1: sy + (r.y1 - 20) / up }));
   };
   const sameLine = (a: WordBox, b: WordBox) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) && b.x0 > a.x0;
-  // A word that lost a letter next to a wide gap on its line ("animal preserve" read as
-  // "animal eserve", its p unread): the gap has ink where the letter is, so the word is
+  // A word that lost a letter next to a wide gap on its line ("nature reserve" read as
+  // "nature eserve", its r unread): the gap has ink where the letter is, so the word is
   // read again with the gap. How much darker than paper the gap is.
   const ink = (x0: number, y0: number, x1: number, y1: number) => {
     const w = Math.round(x1 - x0);
@@ -2942,8 +2952,7 @@ async function secondLook(
   /**
    * The word's box widened over an inked gap wider than a word space before it (and after
    * it, if `after`). A real word only takes letters from the gap before it: the gap after
-   * it belongs to the next word just as well ("animal" + the p of "preserve" is no word,
-   * but another p could be).
+   * it belongs to the next word just as well.
    */
   const withGaps = (g: WordBox[], i: number, after: boolean) => {
     const w = g[i];
@@ -2985,8 +2994,7 @@ async function secondLook(
             if (best) {
               replaceCore(w, best.text);
               // As wide as the word read, not the whole gap: the gap can hold a word the bubble
-              // reads missed ("being" read with "ridiculous..." after it on a
-              // black caption), and a box over both made a tap on that word say "being". Such
+              // reads missed on a dark caption, and a box over both would misplace taps. Such
               // words, read as real words, are added beside it.
               w.x0 = Math.max(wide.x0, Math.min(w.x0, best.x0));
               w.x1 = Math.min(wide.x1, Math.max(w.x1, best.x1));
@@ -3052,7 +3060,7 @@ async function secondLook(
       );
     });
   }
-  // An initial ("T. REX") whose letter was misread as another bar-like capital ("I. REX"):
+  // An initial ("J. SMITH") whose letter was misread as another bar-like capital ("I. SMITH"):
   // the next word on its line gives the close-up read enough context to see it right.
   const initials = groups.flatMap((g) =>
     g.flatMap((w, i) => {
@@ -3126,9 +3134,9 @@ async function secondLook(
   const before = (w: WordBox) => groups.find((g) => g.includes(w))?.find((o, i, g) => g[i + 1] === w && sameLine(o, w));
   const joined: { g: WordBox[]; prev: WordBox }[] = [];
   // A line's first word with inked room before it, as far as the bubble's lettering reaches on
-  // other lines: a word every read missed there ("HOW'D WE GET ALL"). The room
+  // other lines: a word every read missed there. The room
   // and the word are read again together; real words read before the word are put in.
-  // Likewise a line's last word with inked room after it ("JEALOUSY AND").
+  // Likewise a line's last word with inked room after it.
   const lead = groups.flatMap((g) => {
     const left = Math.min(...g.map((o) => o.x0));
     const right = Math.max(...g.map((o) => o.x1));
@@ -3271,7 +3279,7 @@ function hasInOrder(whole: string, part: string): boolean {
  * Words from the whole-page reads that no bubble read found. Inside a
  * detected bubble (a line or word its own read dropped) a word needs to be a
  * dictionary word or read confidently; out in the artwork, where OCR finds
- * texture that looks like letters ("NY" on a school crest), the bar is higher.
+ * texture that looks like letters, the bar is higher.
  * Two page reads often find the same word; the more confident one wins.
  * Inside a bubble a word also has to be about the lettering's size: a box
  * several lines tall ("A" over half a bubble) is a shape in the outline or art.
@@ -3317,15 +3325,14 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
     return w.y1 - w.y0 > 1.4 * (lineH || letterH);
   };
   // An "I" with words on both sides of it on its line is inside the line, not at its end on a
-  // bubble's edge ("THE ONLY WAY I COULD", where two bubbles touch).
+  // bubble's edge (where two bubbles touch).
   const midLine = (w: WordBox) => {
     const beside = besideOnLine(w);
     return beside.some((o) => o.x1 <= w.x0 + 1) && beside.some((o) => o.x0 >= w.x1 - 1);
   };
-  // An "I" whose top and bottom are those of a word beside it is a letter of that line ("I COULD
-  // THINK" starting a line at a caption's edge); an outline is cut off by
-  // the bubble's curve, not by the line.
-  // A bar much thinner than a lettered "I" (5 px by 28 for 20 px lettering, "GET I ME";
+  // An "I" whose top and bottom are those of a word beside it is a letter of that line (starting a
+  // line at a caption's edge); an outline is cut off by the bubble's curve, not by the line.
+  // A bar much thinner than a lettered "I" (5 px by 28 for 20 px lettering;
   // a lettered "I" is about half as wide as it is tall) is never a letter.
   const lettered = (w: WordBox) => {
     const t = 0.15 * (w.y1 - w.y0);
@@ -3353,14 +3360,14 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
         : keepWord(w, 70) && letters.length >= 2 && (isWord(core) || w.confidence >= 88));
     if (!ok) continue;
     // A mark read as a lone "A" in a bubble, smaller than the lettering or too narrow for an A: a
-    // speck by the bubble's edge ("TONIGHT. A I KNOW IT.", an A 5 px by 8 beside 11 px lettering).
+    // speck by the bubble's edge (an A 5 px by 8 beside 11 px lettering).
     // (caps)
     if (caps && core === "A" && inBubble(w) && w.confidence < 85 && letterH && (w.y1 - w.y0 < 0.8 * letterH || w.x1 - w.x0 < 0.5 * (w.y1 - w.y0))) {
       art.push(w);
       continue;
     }
     // A bubble's outline read as an "I" at the end of a line: a bar on the bubble's left or right
-    // edge, taller than the capitals ("AND I LEMONADE", 19 px by 11 px lettering). (caps)
+    // edge, taller than the capitals (19 px tall beside 11 px lettering). (caps)
     if (caps && core === "I" && inBubble(w)) {
       const cx = (w.x0 + w.x1) / 2;
       const cy = (w.y0 + w.y1) / 2;
@@ -3393,19 +3400,18 @@ export function rescueWords(have: WordBox[], page: WordBox[], inBubble: (w: Word
     out.push(w);
   }
   // A lone "I" or "A" out in the art is usually texture, but not on a line of words
-  // ("I WANT TO SEE IT!" in a bubble detection missed). In lettering with small letters the
-  // word is "a": "found a shiny brass key", "to light a lantern inside" both lost theirs
-  // on a black caption, which only the whole-page reads had.
+  // in a bubble detection missed. In lettering with small letters the
+  // word is "a": dark captions sometimes lose a lowercase "a" that only the whole-page reads keep.
   for (const w of page) {
     const core = w.text.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, "");
     if (!/^[AIa]$/.test(core) || w.confidence < 85 || inBubble(w) || !plausibleBox(w) || taken(w, have) || taken(w, out)) continue;
     if (caps && core === "I" && letterH && w.y1 - w.y0 < 0.65 * letterH) continue;
-    // Nor one much taller than the capitals: a bubble's outline beside its line ("AND I LEMONADE",
-    // a bar 19 px tall by 11 px lettering).
+    // Nor one much taller than the capitals: a bubble's outline beside its line
+    // (a bar 19 px tall beside 11 px lettering).
     if (caps && core === "I" && letterH && tallBar(w)) continue;
     const h = w.y1 - w.y0;
-    // Nor a bubble's own outline, read as a bar at the end of one of its lines ("IF THE I
-    // GAMBLE", "THE TRAIL OF I LANTERNS"): a bar on a bubble's left or right edge.
+    // Nor a bubble's own outline, read as a bar at the end of one of its lines:
+    // a bar on a bubble's left or right edge.
     const cx = (w.x0 + w.x1) / 2;
     const cy = (w.y0 + w.y1) / 2;
     if (core === "I" && bubbleBoxes.some((r) => cy >= r.y0 && cy <= r.y1 && Math.min(Math.abs(cx - r.x0), Math.abs(cx - r.x1)) <= Math.max(3, h * 0.4))) continue;
@@ -3479,7 +3485,7 @@ export function configuredVisionUrl(): string | null {
   if (override) return override.replace(/\/$/, "");
   let url = "http://127.0.0.1:8098";
   try {
-    const saved = localStorage.getItem("ebooks-vision-url");
+    const saved = localStorage.getItem("read-aloud-vision-url");
     if (saved === "off") return null;
     if (saved) url = saved.replace(/\/$/, "");
   } catch {}

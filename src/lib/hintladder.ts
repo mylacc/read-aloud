@@ -16,7 +16,7 @@
  */
 
 import { MISCLICK_MS } from "./misclicks";
-import { patternLabel, studyWord, type PronDict, type SayReason, type SoundedWord, type MarkTerms } from "./phonics";
+import { PATTERNS, patternLabel, studyWord, type PronDict, type SayReason, type SoundedWord, type MarkTerms } from "./phonics";
 
 /** One rung: the chunk sounds, the syllables, the sounds run together, or the word. */
 export type HintKind = "sounds" | "syllables" | "blend" | "word";
@@ -41,7 +41,7 @@ export interface HintProfile {
   terms: MarkTerms;
 }
 
-export const DEFAULT_PROFILE: HintProfile = { known: [], maxSteps: 2, glowFirst: false, marks: true, terms: "og" };
+export const DEFAULT_PROFILE: HintProfile = { known: PATTERNS.map((p) => p.id), maxSteps: 2, glowFirst: false, marks: true, terms: "og" };
 
 export interface WordPlan {
   /** What each tap does, in order. The last is always "word". */

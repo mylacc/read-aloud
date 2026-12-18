@@ -74,11 +74,28 @@ const DOUBLE_INTERJECTION = /^(?:hm+|sh+|br+|gr+|aw+|er+|z+)$/i;
 
 function unstretchToken(word: string): string {
   if (/^I{3}$/.test(word) || !/(\p{L})\1{2,}/iu.test(word)) return word;
+  // A scream drawn out in A's ("AAAA"): "ahh", not the word "a".
+  if (/^a{3,}h*$/i.test(word)) return word[0] === "A" ? "AHH" : "ahh";
   const collapsed = word.replace(/(\p{L})\1{2,}/giu, "$1");
   if (DOUBLE_INTERJECTION.test(collapsed)) {
     return word.replace(/(\p{L})\1{2,}/giu, "$1$1");
   }
   return collapsed;
+}
+
+/** Initials a voice says as a word once in small letters: kept in capitals. */
+const ACRONYMS = new Set("adhd fbi cia ufo dna cpr nyc".split(" "));
+
+/**
+ * Letters joined by dots are said as letters: "R.O.F.L." → "R O F L.".
+ * The last dot stays, as the sentence may end there.
+ */
+export function spellDotted(text: string): string {
+  return text.replace(/(?<![\p{L}\p{N}.])((?:\p{L}\.){2,}\p{L}?)(?![\p{L}\p{N}])/gu, (all: string) => {
+    const letters = all.replace(/\./g, "");
+    const end = all.endsWith(".") ? "." : "";
+    return letters.toUpperCase().split("").join(" ") + end;
+  });
 }
 
 /** Real prefixes that also begin the word after their hyphen ("re-read", "co-conspirator"): not a stutter. */
@@ -87,8 +104,8 @@ const PREFIXES = new Set("re co de un in pre pro non mis dis sub bi tri".split("
 const LETTER_COMPOUNDS = new Set("d-day s-shaped c-shaped c-clamp c-clef c-section t-tail t-top b-boy b-ball g-girl".split(" "));
 
 /**
- * The word a stutter is of: "A-ARE" → "ARE", "H-HIGH?" → "HIGH?", "W-W-WHAT" → "WHAT",
- * "TH-THE" → "THE" ("A-ARE WE VERY H-HIGH?"). A voice reads "A-ARE" as the letter
+ * The word a stutter is of: "A-ARE" → "ARE", "H-HOW?" → "HOW?", "W-W-WHAT" → "WHAT",
+ * "TH-THE" → "THE". A voice reads "A-ARE" as the letter
  * A and then "are", and the narrator has no clip for it, so a tap on a stuttered word says the
  * word. Each start must be the word's own first letter or letters; a doubled word ("no-no",
  * "bye-bye"), a real prefix ("re-read") and other hyphenated words stay as they are.
@@ -121,9 +138,14 @@ export function speakable(text: string): string {
   const letters = out.replace(/[^\p{L}]/gu, "");
   const upper = letters.replace(/[^\p{Lu}]/gu, "").length;
   if (letters.length >= 2 && upper / letters.length > 0.8) {
-    return out.toLowerCase().replace(/\bi\b/g, "I").replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, p, c) => p + c.toUpperCase());
+    const lowered = out
+      .toLowerCase()
+      .replace(/\p{L}+/gu, (w: string) => (ACRONYMS.has(w) ? w.toUpperCase() : w))
+      .replace(/\bi\b/g, "I")
+      .replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, p, c) => p + c.toUpperCase());
+    return spellDotted(lowered);
   }
-  return out;
+  return spellDotted(out);
 }
 
 /** What joins two words into one read token without a space: an ellipsis or a dash (not a hyphen). */
@@ -135,7 +157,7 @@ const JOINER = /\.{2,}|…|—|–|-{2,}/gu;
  * (the read and the narrator match it that way), but a tap on one half should say that half,
  * not both with a pause or "dash" between. `at` is where the tap landed across the box, 0 at its
  * left edge and 1 at its right; letters are taken as equally wide. Edge punctuation goes too.
- * Text with no joiner, or a hyphenated word ("fire-resistant"), comes back whole.
+ * Text with no joiner, or a hyphenated word ("well-known"), comes back whole.
  */
 export function tappedPart(text: string, at: number): string {
   const parts: { word: string; from: number; to: number }[] = [];
@@ -170,23 +192,154 @@ export function onStopSpeaking(stop: () => void): void {
   otherAudio.add(stop);
 }
 
+/** Grown-up custom pronunciation overrides (synced from /api/pronunciations). */
+const customPronunciations = new Map<string, string>();
+
+export function setCustomPronunciations(entries: Record<string, string>): void {
+  customPronunciations.clear();
+  for (const [k, v] of Object.entries(entries)) {
+    const key = k.trim().toLowerCase();
+    const val = v.trim();
+    if (key && val) customPronunciations.set(key, val);
+  }
+}
+
+export function getCustomPronunciations(): Record<string, string> {
+  return Object.fromEntries(customPronunciations);
+}
+
+/** The word a possessive is of, and its ending: "CLARA'S" → ["CLARA", "'S"]; curly apostrophes too. */
+function possessive(word: string): [string, string] | null {
+  const m = /^(.+?)(['’][sS]?)$/u.exec(word);
+  return m && /\p{L}{2}$/u.test(m[1]) ? [m[1], m[2]] : null;
+}
+
+/**
+ * Apply custom grown-up pronunciation overrides to `text`, returning the respelled
+ * string plus a character-index mapper back into `text` so Web Speech `onBoundary`
+ * word highlights stay aligned.
+ */
+export function applyPronunciations(text: string): { said: string; position: (i: number) => number } {
+  const changes: { end: number; delta: number }[] = [];
+  let delta = 0;
+  const said = text.replace(/[\p{L}]+(?:['’][\p{L}]+)*['’]?/gu, (word, start: number) => {
+    const key = word.toLowerCase().replace(/’/g, "'");
+    let sound = customPronunciations.get(key);
+    const owner = sound ? null : possessive(key);
+    if (owner) {
+      const base = customPronunciations.get(owner[0]);
+      if (base) sound = base + owner[1].replace("’", "'").toLowerCase();
+    }
+    if (!sound) return word;
+    delta += word.length - sound.length;
+    changes.push({ end: start + word.length - delta, delta });
+    return sound;
+  });
+  const position = (i: number) => {
+    let shift = 0;
+    for (const c of changes) {
+      if (i >= c.end) shift = c.delta;
+      else break;
+    }
+    return Math.max(0, i + shift);
+  };
+  return { said, position };
+}
+
+/**
+ * How long the computer voice gets to start before a tap counts as unheard. Voices start in
+ * well under half a second; a stuck one never starts at all.
+ */
+export const VOICE_START_MS = 2000;
+
+const voiceTrouble = new Set<(why: string) => void>();
+
+/** Called when the computer voice has said nothing, even after one more try with the browser's own voice. */
+export function onVoiceTrouble(listener: (why: string) => void): void {
+  voiceTrouble.add(listener);
+}
+
+/** Each speak or stop starts a new turn; a late event from an older turn changes nothing. */
+let turn = 0;
+/** The utterance being said, kept so the browser can't garbage-collect it mid-word. */
+let current: SpeechSynthesisUtterance | null = null;
+
+/**
+ * Say `text` with the computer voice.
+ *
+ * Browser speech synthesizers can occasionally get stuck (paused, or a queue that never
+ * advances) and drop utterances without erroring. Each utterance must start within
+ * VOICE_START_MS; if it doesn't, or fails before starting, the synthesizer is reset
+ * (cancel + resume) and the word is tried once more with the browser's default voice.
+ * If that is quiet too, onVoiceTrouble listeners are notified so the UI can alert the user.
+ */
 export function speak(text: string, settings: SpeechSettings, opts: SpeakOptions = {}): void {
   otherAudio.forEach((stop) => stop());
   if (!speechSupported()) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(speakable(text));
-  const voice = voiceCache.find((v) => v.voiceURI === settings.voiceURI) ?? pickDefaultVoice(voiceCache);
-  if (voice) {
-    u.voice = voice;
-    u.lang = voice.lang;
-  }
-  u.rate = opts.rate ?? settings.rate;
-  if (opts.onBoundary) u.onboundary = (e) => e.name !== "sentence" && opts.onBoundary!(e.charIndex);
-  u.onend = u.onerror = () => opts.onEnd?.();
-  speechSynthesis.speak(u);
+  const synth = window.speechSynthesis;
+  const mine = ++turn;
+  if (!voiceCache.length) voiceCache = synth.getVoices();
+  const normal = speakable(text);
+  const attempt = (ownVoice: boolean, lastTry: boolean): void => {
+    synth.cancel();
+    // A paused synthesizer queues every utterance and says none of them.
+    synth.resume();
+    const voice = ownVoice ? voiceCache.find((v) => v.voiceURI === settings.voiceURI) ?? pickDefaultVoice(voiceCache) : undefined;
+    const names = customPronunciations.size > 0 ? applyPronunciations(normal) : null;
+    const u = new SpeechSynthesisUtterance(names?.said ?? normal);
+    if (voice) {
+      u.voice = voice;
+      u.lang = voice.lang;
+    }
+    u.rate = opts.rate ?? settings.rate;
+    let started = false;
+    let over = false;
+    const finish = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      if (current === u) current = null;
+      opts.onEnd?.();
+    };
+    const unheard = (why: string) => {
+      if (over || mine !== turn) return;
+      over = true;
+      clearTimeout(timer);
+      if (!lastTry) {
+        console.warn(`computer voice: ${why}; trying again with the browser's own voice`);
+        return attempt(false, true);
+      }
+      console.warn(`computer voice: ${why}, again with the browser's own voice; nothing was said`);
+      synth.cancel();
+      if (current === u) current = null;
+      opts.onEnd?.();
+      voiceTrouble.forEach((listener) => listener(why));
+    };
+    u.onstart = () => {
+      started = true;
+    };
+    u.onboundary = (e) => {
+      started = true;
+      if (opts.onBoundary && e.name !== "sentence") opts.onBoundary(names ? names.position(e.charIndex) : e.charIndex);
+    };
+    u.onend = finish;
+    u.onerror = (e) => {
+      // A newer word or a stop cancelled this one: that's not the voice failing.
+      if (started || mine !== turn) return finish();
+      unheard(`error "${e.error}"${voice ? ` with voice "${voice.name}"` : ""}`);
+    };
+    const timer = setTimeout(() => {
+      if (!started && !over && mine === turn) unheard(`did not start within ${VOICE_START_MS} ms${voice ? ` with voice "${voice.name}"` : ""}`);
+    }, VOICE_START_MS);
+    current = u;
+    synth.speak(u);
+  };
+  attempt(true, false);
 }
 
 export function stopSpeaking(): void {
   otherAudio.forEach((stop) => stop());
+  turn++;
+  current = null;
   if (speechSupported()) speechSynthesis.cancel();
 }

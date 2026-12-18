@@ -12,7 +12,7 @@
  * (common words that can't be sounded out).
  */
 
-// ---------- sounds ----------
+import { cacheAsset, readCachedAsset } from "./offline";
 
 /** One sound: an ARPAbet phoneme and, for vowels, its stress (0 none, 1 main, 2 second); -1 for consonants. */
 export interface Phone {
@@ -146,11 +146,13 @@ export const PATTERNS: Pattern[] = [
     ["ee", "ee (tree)", "ee"],
     ["ea", "ea says /ē/ (eat)", "ee"],
     ["ea-short", "ea says /ĕ/ (bread)", "e"],
+    ["ea-long-a", "ea says /ā/ (great, break)", "ay"],
     ["oa", "oa (boat)", "oe"],
     ["oe", "oe (toe)", "oe"],
     ["ow-long", "ow says /ō/ (snow)", "oe"],
     ["ow", "ow says /ow/ (cow)", "ow"],
     ["ou", "ou (out)", "ow"],
+    ["ou-other", "ou says /ŭ/, /oo/, or /ō/ (touch, soup, soul)", "u"],
     ["oo", "oo (moon)", "oo"],
     ["oo-short", "oo (book)", "uu"],
     ["oi", "oi (coin)", "oy"],
@@ -181,13 +183,15 @@ export const PATTERNS: Pattern[] = [
   ...P("More sounds and endings", [
     ["schwa", "Schwa: a weak vowel says /uh/ (about, lemon)", "uh"],
     ["al", "a says /aw/ before l or after w (ball, talk, want)", "aw"],
+    ["u-oo", "u says short /oo/ (put, full, push)", "uu"],
     ["cle", "Consonant-le (table, little)"],
     ["ed", "-ed endings (jumped, played, wanted)"],
     ["tion", "-tion, -sion, -cial, -ture (nation, special, picture)"],
     ["ch-k", "ch says /k/ (school)", "k"],
-    ["silent", "Silent letters: kn, wr, mb, gn, gu (knee, write, lamb)"],
+    ["ch-sh", "ch says /sh/ (chef, parachute)", "sh"],
+    ["silent", "Silent letters: kn, wr, mb, gn, gu, rh, bt, st, h (knee, write, doubt)"],
     ["ough", "augh, ough (caught, bought, though)", "aw"],
-    ["apos", "Contractions and 's (can't, it's)"],
+    ["apos", "Contractions and 's (can't, don't, didn't, it's)"],
   ]),
 ];
 
@@ -267,8 +271,10 @@ zz Z dbl
 sh SH sh
 ch CH ch
 ch K ch-k
+ch SH ch-sh c2
 th TH|DH th
 wh W|HH+W wh
+wh HH silent c2 >o
 ph F ph
 ck K ck
 ng NG|NG+K ng
@@ -281,11 +287,22 @@ mb M silent
 gn N silent
 gh G silent ^
 gu G silent >aeiy
+rh R silent c2
+bt T silent c2
+mn M silent c2 $
+st S silent c2 >el
+ft F silent c2 >e
+lf F silent c2 <a
+lm M silent c2 <a
+ps S silent c2 ^
+sw S silent c2 >o
+h - silent c3 ^
 a AE a-short
 e EH e-short
 i IH i-short
 o AA|AO o-short
 u AH u-short
+u UH u-oo c2
 y IH y-short
 a EY long c2
 e IY long c2
@@ -305,16 +322,21 @@ ou AH schwa c3 s0
 ai AH|IH schwa c3 s0
 e - e-silent c2 <C
 ' - apos
+n't AH+N+T|N+T apos c2 $
 ai EY ai
 ay EY ay
 ee IY ee
 ea IY ea
 ea EH ea-short
+ea EY ea-long-a c2
 oa OW oa
 oe OW oe
 ow OW ow-long
 ow AW ow
 ou AW ou
+ou AH ou-other c2 s1
+ou UW ou-other c2 >C
+ou OW ou-other c2
 oo UW oo
 oo UH oo-short
 oi OY oi
@@ -333,10 +355,12 @@ eigh EY ei
 augh AO|AA ough
 ough AO|AA|OW|UW ough
 ar AA+R ar
+ear AA+R ar c2
 or AO+R or
 ore AO+R or
 oar AO+R or
 oor AO+R or
+our AO+R or c2
 er ER er
 err ER er
 ir ER ir
@@ -363,7 +387,8 @@ a AO|AA al >l
 al AO|AA al >k
 a AA|AO al <wu
 le AH+L cle <C
-ed D|T|AH+D|IH+D ed $
+ed D|T ed $
+ed AH+D|IH+D ed $ <td
 ti SH tion c2 >aeiou
 ci SH tion c2 >aeiou
 tion SH+AH+N|CH+AH+N tion
@@ -389,7 +414,7 @@ function parseTable(): Map<string, Rule[]> {
     for (const f of flags) {
       if (f === "^") rule.first = true;
       else if (f === "$") rule.last = true;
-      else if (f[0] === ">") rule.next = f.slice(1);
+      else if (f[0] === ">") rule.next = f.slice(1).replace("C", CONSONANT_LETTERS);
       else if (f[0] === "<") rule.prev = f.slice(1).replace("C", CONSONANT_LETTERS);
       else if (f[0] === "c") rule.cost = Number(f.slice(1));
       else if (/^s[012]$/.test(f)) rule.stress = f[1] as Rule["stress"];
@@ -569,15 +594,15 @@ export function soundOut(word: string, phones: Phone[]): SoundedWord | null {
     syl: 0,
   }));
 
-  // Silent e: a long vowel, one or two consonants, then the e that makes it long.
+  // Silent e: a long vowel (or y saying /ī/), one or two consonants, then the e that makes it long.
   for (let i = 0; i < chunks.length; i++) {
     const v = chunks[i];
-    if (v.pattern !== "long") continue;
+    if (v.pattern !== "long" && !(v.g === "y" && v.pattern === "y-i")) continue;
     for (const k of [1, 2]) {
       const e = chunks[i + k + 1];
       if (!e || e.pattern !== "e-silent") continue;
       if (!chunks.slice(i + 1, i + k + 1).every(consonantOnly)) continue;
-      v.pattern = `${v.g}_e`;
+      if (v.pattern === "long") v.pattern = `${v.g}_e`;
       v.g = `${v.g}_e`;
       v.spans.push(e.spans[0]);
       chunks.splice(i + k + 1, 1);
@@ -596,7 +621,7 @@ export function soundOut(word: string, phones: Phone[]): SoundedWord | null {
     const endsSyllable = !after || after.syl !== v.syl || after.pattern === "apos";
     if (endsSyllable) v.pattern = "open";
     else if ([1, 2].some((k) => chunks[i + k + 1]?.pattern === "ed" && chunks.slice(i + 1, i + k + 1).every(consonantOnly))) v.pattern = `${v.g}_e`;
-    else if ((v.g === "i" && /^(ld|nd)/.test(tail)) || (v.g === "o" && /^(ld|lt|st|ll)/.test(tail))) v.pattern = "old-ind";
+    else if ((v.g === "i" && /^(ld|nd|gn|mb)/.test(tail)) || (v.g === "o" && /^(ld|lt|st|ll)/.test(tail))) v.pattern = "old-ind";
     // "change" is a silent-e word; "changing", "danger" and "angel" keep its long a.
     else if (v.g === "a" && /^ng[eiy]/.test(tail)) v.pattern = "a_e";
     else return null;
@@ -637,9 +662,12 @@ function syllabify(chunks: Chunk[]): void {
       const onset = [...mid.slice(k).flatMap((i) => chunks[i].phones.map((p) => p.p)), ...pre];
       if (legalOnset(onset)) break;
     }
-    // A stressed short vowel keeps a consonant to close its syllable (rab-bit, lem-on).
-    const stressed = left.phones.some((p) => p.s > 0);
-    if (k === 0 && mid.length && SHORT.has(left.pattern) && stressed) k = 1;
+    // A single short vowel keeps a consonant to close its syllable (rab-bit, lem-on, dis-like, with-out),
+    // except before consonant-le when a single 1-letter consonant sits in between (tri-ple).
+    const isSingleShort = SHORT.has(left.pattern) && left.spans[0][1] - left.spans[0][0] === 1;
+    const singleMidC = mid.length === 1 && chunks[mid[0]].spans[0][1] - chunks[mid[0]].spans[0][0] === 1;
+    const keepForCle = right.pattern === "cle" && singleMidC;
+    if (k === 0 && mid.length && isSingleShort && !keepForCle) k = 1;
     // Consonants inside a silent-e pair stay with its vowel (safe-ly).
     if (left.spans.length > 1) k = Math.max(k, mid.filter((i) => chunks[i].spans[0][0] < left.spans[1][0]).length);
     const firstRight = k < mid.length ? mid[k] : b;
@@ -649,7 +677,7 @@ function syllabify(chunks: Chunk[]): void {
   for (let i = 1; i < chunks.length; i++) if (!chunks[i].phones.length) chunks[i].syl = chunks[i - 1].syl;
 }
 
-/** The letters of each syllable. A doubled consonant between two vowels is split down the middle (rab-bit). */
+/** The letters of each syllable. A doubled consonant between two vowels is split down the middle (rab-bit), but kept intact before another consonant (class-room). */
 function syllableRanges(word: string, chunks: Chunk[]): Syllable[] {
   const count = Math.max(...chunks.map((c) => c.syl)) + 1;
   const out: Syllable[] = [];
@@ -660,7 +688,8 @@ function syllableRanges(word: string, chunks: Chunk[]): Syllable[] {
     const nextChunk = chunks[mine[mine.length - 1] + 1];
     let to = s === count - 1 ? word.length : Math.max(...mine.flatMap((i) => chunks[i].spans.map((sp) => sp[1])));
     if (s < count - 1) {
-      if (lastChunk.pattern === "dbl") to = lastChunk.spans[0][0] + 1;
+      if ((lastChunk.pattern === "dbl" || (lastChunk.g === "st" && nextChunk?.pattern === "cle")) && nextChunk && isNucleus(nextChunk))
+        to = lastChunk.spans[0][0] + 1;
       else if (nextChunk?.pattern === "dbl") to = nextChunk.spans[0][0] + 1;
     }
     out.push({ from, to, chunks: mine.filter((i) => chunks[i].clips.length) });
@@ -725,7 +754,9 @@ export function studyWord(norm: string, dict: PronDict): WordStudy {
   if (have) return have;
   const entry = dict.lookup(norm);
   let study: WordStudy;
-  if (!entry) study = { norm, sounded: null, why: "unmapped" };
+  if (!entry && norm.includes("-")) {
+    study = studyHyphenated(norm, dict);
+  } else if (!entry) study = { norm, sounded: null, why: "unmapped" };
   else if (entry.ambiguous) study = { norm, sounded: null, why: "ambiguous" };
   else {
     const sounded = soundOut(norm, entry.phones);
@@ -737,6 +768,51 @@ export function studyWord(norm: string, dict: PronDict): WordStudy {
   return study;
 }
 
+/** Sound out a hyphenated compound ("half-sister", "well-known") by joining its parts. */
+function studyHyphenated(norm: string, dict: PronDict): WordStudy {
+  const parts = norm.split("-");
+  if (parts.length < 2 || parts.some((p) => !/^[a-z']+$/.test(p))) return { norm, sounded: null, why: "unmapped" };
+  const studied = parts.map((p) => studyWord(p, dict));
+  const fail = studied.find((st) => !st.sounded || (st.why && st.why !== "short"));
+  if (fail) return { norm, sounded: null, why: fail.why ?? "unmapped" };
+
+  const chunks: Chunk[] = [];
+  const syllables: Syllable[] = [];
+  const patternSet = new Set<string>();
+  let charOff = 0;
+  let sylOff = 0;
+  studied.forEach((st, idx) => {
+    const s = st.sounded!;
+    const chunkBase = chunks.length;
+    for (const c of s.chunks) {
+      chunks.push({
+        ...c,
+        spans: c.spans.map(([a, b]) => [a + charOff, b + charOff] as [number, number]),
+        syl: c.syl + sylOff,
+      });
+    }
+    const partSyls = s.syllables.map((sy) => ({
+      from: sy.from + charOff,
+      to: sy.to + charOff,
+      chunks: sy.chunks.map((ci) => ci + chunkBase),
+    }));
+    for (const p of s.patterns) patternSet.add(p);
+    charOff += s.word.length;
+    if (idx + 1 < studied.length) {
+      const lastSylIdx = sylOff + partSyls.length - 1;
+      chunks.push({ g: "-", spans: [[charOff, charOff + 1]], phones: [], pattern: "cons", clips: [], syl: lastSylIdx });
+      partSyls[partSyls.length - 1].to += 1;
+      charOff += 1;
+    }
+    syllables.push(...partSyls);
+    sylOff += partSyls.length;
+  });
+  const patterns = PATTERNS.map((p) => p.id).filter((id) => patternSet.has(id));
+  const sounded: SoundedWord = { word: norm, chunks, syllables, patterns };
+  if (chunks.filter((c) => c.clips.length).length < 2) return { norm, sounded, why: "short" };
+  return { norm, sounded };
+}
+
 /** A red word: common, and not something the phonogram table can sound out. */
 export function isRedWord(norm: string, dict: PronDict): boolean {
   return studyWord(norm, dict).why === "red";
@@ -744,12 +820,17 @@ export function isRedWord(norm: string, dict: PronDict): boolean {
 
 let loading: Promise<PronDict | null> | null = null;
 
-/** Fetch the pronunciation dictionary once (about 800 KB, cached by the browser afterwards). */
+/** Fetch the pronunciation dictionary once (about 800 KB, cached in IndexedDB for offline reading). */
 export function loadPronDict(url = "./pron.txt"): Promise<PronDict | null> {
   loading ??= fetch(url)
     .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-    .then((text) => new PronDict(text))
-    .catch(() => {
+    .then((text) => {
+      void cacheAsset("pron.txt", text);
+      return new PronDict(text);
+    })
+    .catch(async () => {
+      const cached = await readCachedAsset<string>("pron.txt");
+      if (cached) return new PronDict(cached);
       loading = null;
       return null;
     });
@@ -776,6 +857,8 @@ export interface WordMarks {
   labels: { from: number; to: number; label: string }[];
   /** A short (˘) or long (¯) mark over a single vowel letter. */
   vowels: { at: number; mark: "short" | "long" }[];
+  /** Character indices of single-letter schwa vowels (marked with ə on the card). */
+  schwas: number[];
   /** One per syllable. */
   types: SyllableType[];
   /** One per place the word splits: "VC/CV", "V/CV", "VC/V", "V/V", "V/Cle". Empty before an ending taught whole. */
@@ -799,12 +882,13 @@ const CLOSED_LONG = new Set(["old-ind"]);
 export function markWord(s: SoundedWord): WordMarks {
   const labels: WordMarks["labels"] = [];
   const vowels: WordMarks["vowels"] = [];
+  const schwas: number[] = [];
   const nucleusOf = s.syllables.map((_, syl) => s.chunks.findIndex((c) => c.syl === syl && isNucleus(c)));
   s.chunks.forEach((c) => {
     const [from, to] = c.spans[0];
-    if (c.pattern === "apos") return;
+    if ((c.pattern === "apos" && !c.phones.length) || c.g === "-") return;
     if (c.pattern === "e-silent") labels.push({ from, to, label: "e" });
-    else if (c.pattern === "tion" || c.pattern === "ed") labels.push({ from, to, label: s.word.slice(from, to) });
+    else if (c.pattern === "tion" || c.pattern === "ed" || c.pattern === "apos") labels.push({ from, to, label: s.word.slice(from, to) });
     else if (c.pattern === "cle") labels.push({ from, to, label: "le" });
     else if (!isNucleus(c)) {
       // Each letter of a doubled consonant counts; any other consonant chunk is one sound, one C.
@@ -817,6 +901,7 @@ export function markWord(s: SoundedWord): WordMarks {
       if (to - from === 1 && s.word[from] !== "y") {
         if (SHORT.has(c.pattern)) vowels.push({ at: from, mark: "short" });
         else if (LONG_SINGLE.has(c.pattern)) vowels.push({ at: from, mark: "long" });
+        else if (c.pattern === "schwa") schwas.push(from);
       }
     }
   });
@@ -826,9 +911,9 @@ export function markWord(s: SoundedWord): WordMarks {
     const v = s.chunks[nucleusOf[i]];
     if (!v) return "closed";
     if (v.pattern === "cle") return "cle";
-    if (v.pattern === "tion" || v.pattern === "ed") return "ending";
+    if (v.pattern === "tion" || v.pattern === "ed" || v.pattern === "apos") return "ending";
     if (v.spans.length > 1 || /_e$/.test(v.pattern)) return "silent-e";
-    if (R_PATTERNS.has(v.pattern)) return "r";
+    if (R_PATTERNS.has(v.pattern) || (v.pattern === "al" && v.g.endsWith("r"))) return "r";
     if (v.spans[0][1] - v.spans[0][0] > 1) return "team";
     // A single vowel letter: closed when a consonant follows it in the syllable, open when it ends it.
     const closed = s.chunks.some((c, k) => k > nucleusOf[i] && c.syl === i && c.phones.length > 0 && c.pattern !== "e-silent");
@@ -837,6 +922,7 @@ export function markWord(s: SoundedWord): WordMarks {
 
   const splits = s.syllables.slice(1).map((sy, i) => {
     if (types[i + 1] === "ending") return "";
+    if (sy.from > 0 && s.word[sy.from - 1] === "-") return "";
     // The consonants between the two vowels, by which side of the split their letters fall on.
     const between = labels.filter((l) => l.label === "C" && l.from >= s.chunks[nucleusOf[i]].spans[0][1] && l.to <= s.chunks[nucleusOf[i + 1]].spans[0][0]);
     const left = between.filter((l) => l.from < sy.from).length;
@@ -844,7 +930,7 @@ export function markWord(s: SoundedWord): WordMarks {
   });
   const teams = s.chunks
     .filter((c) => c.spans.length === 1 && c.spans[0][1] - c.spans[0][0] > 1 && c.phones.length > 0)
-    .filter((c) => !["dbl", "cle", "tion", "ed"].includes(c.pattern) && !R_PATTERNS.has(c.pattern))
+    .filter((c) => !["dbl", "cle", "tion", "ed", "apos"].includes(c.pattern) && !R_PATTERNS.has(c.pattern) && !(c.pattern === "al" && c.g.endsWith("r")))
     .map((c) => c.spans[0]);
 
   const glued: [number, number][] = [];
@@ -856,8 +942,13 @@ export function markWord(s: SoundedWord): WordMarks {
     else if (SHORT.has(c.pattern) && next.pattern === "nk" && after?.syl === c.syl && after.phones[0]?.p === "K") glued.push([from, after.spans[0][1]]);
     else if (c.pattern === "al" && next.g === "ll") glued.push([from, next.spans[0][1]]);
     else if (c.pattern === "a-short" && (next.g === "m" || next.g === "n") && (!after || after.syl !== c.syl)) glued.push([from, next.spans[0][1]]);
+    else if (c.pattern === "old-ind" && next.pattern !== "silent" && consonantOnly(next)) {
+      // Wilson closed-syllable exceptions: -ild, -ind, -old, -olt, -ost (and -oll).
+      const end = after && after.syl === c.syl && consonantOnly(after) ? after.spans[0][1] : next.spans[0][1];
+      if (end - from >= 3) glued.push([from, end]);
+    }
   });
-  return { labels, vowels, types, splits, teams, glued };
+  return { labels, vowels, schwas, types, splits, teams, glued };
 }
 
 // ---------- the words the card uses ----------

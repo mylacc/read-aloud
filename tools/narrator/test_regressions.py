@@ -140,23 +140,21 @@ def heard(text: str) -> list[dict]:
 
 
 class TestMadeUpWordsSpelledDifferently(unittest.TestCase):
-    """"sparkadon" "faylin" "multiversial" "HYPERDASH": said by the
-    computer voice as words "the narrator never says".
-
-    The narrator says each of them; Whisper, which can't know how a made-up word is spelled,
-    wrote "sparkdon", "faylen", "multiversel" and "hyper dash". Only names (capitalised in the
-    transcript) were matched to the book's spelling, and these are written in small letters.
+    """Coined words ("sparkadon", "faylin", "glimmerite", "HYPERDASH") that Whisper
+    transcribes slightly differently in lowercase ("sparkdon", "faylen", "glimmerit",
+    "hyper dash") should still match the book's spelling instead of falling back to
+    the computer voice.
     """
 
     TRANSCRIPT = heard(
         "The sparkdon roared. A sparkdon is rare, and the sparkdon knew it. An faylen city, the faylen way, an faylen crown. "
-        "It was a multiversel program, truly multiversel. She took the hyper dash and they wandered. He wandered again."
+        "It was a glimmerit stone, truly glimmerit. She took the hyper dash and they wandered. He wandered again."
     )
-    BOOK = {"sparkadon", "faylin", "multiversial", "hyperdash", "wanderers", "the", "roared", "city", "program"}
+    BOOK = {"sparkadon", "faylin", "glimmerite", "hyperdash", "wanderers", "the", "roared", "city", "stone"}
 
     def test_the_books_spelling_is_found_for_each_heard_word(self):
         found = narrator.heard_names(self.TRANSCRIPT, self.BOOK)
-        for word in ("sparkadon", "faylin", "multiversial", "hyperdash"):
+        for word in ("sparkadon", "faylin", "glimmerite", "hyperdash"):
             self.assertIn(word, found)
 
     def test_heard_words_become_the_books_words(self):
@@ -165,7 +163,7 @@ class TestMadeUpWordsSpelledDifferently(unittest.TestCase):
         said = [narrator.norm(w["w"]) for w in words]
         self.assertEqual(said.count("sparkadon"), 3)
         self.assertEqual(said.count("faylin"), 3)
-        self.assertEqual(said.count("multiversial"), 2)
+        self.assertEqual(said.count("glimmerite"), 2)
         self.assertEqual(said.count("hyperdash"), 1)
 
     def test_a_real_word_heard_is_not_a_spelling_of_a_made_up_one(self):
