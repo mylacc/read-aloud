@@ -163,28 +163,35 @@ class Store:
                 return p
         return None
 
+    def summary_base(self, d: Path) -> dict | None:
+        """The part of a book's summary that comes from meta.json (13 MB for a long comic), parsed
+        again only when the file has changed. None when it is missing or damaged."""
+        meta_path = d / "meta.json"
+        try:
+            st = meta_path.stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)  # write_atomic swaps in a new file
+        hit = self._summary_cache.get(d.name)
+        if hit and hit[0] == key:
+            return hit[1]
+        try:
+            meta = json.loads(meta_path.read_text("utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        base = {k: meta.get(k) for k in SUMMARY_FIELDS if meta.get(k) is not None}
+        base["size"] = len(meta.get("text") or "") if meta.get("kind") == "text" else len(meta.get("pages") or [])
+        if meta.get("kind") == "pages" and meta.get("pages"):
+            base["cover"] = f"/api/books/{meta['id']}/pages/1"
+        self._summary_cache[d.name] = (key, base)
+        return base
+
     def summaries(self) -> list[dict]:
         out = []
         for d in self.books.iterdir():
-            meta_path = d / "meta.json"
-            try:
-                st = meta_path.stat()
-            except OSError:
+            base = self.summary_base(d)
+            if base is None:
                 continue
-            key = (st.st_mtime_ns, st.st_size, st.st_ino)  # write_atomic swaps in a new file
-            hit = self._summary_cache.get(d.name)
-            if hit and hit[0] == key:
-                base = hit[1]
-            else:
-                try:
-                    meta = json.loads(meta_path.read_text("utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
-                base = {k: meta.get(k) for k in SUMMARY_FIELDS if meta.get(k) is not None}
-                base["size"] = len(meta.get("text") or "") if meta.get("kind") == "text" else len(meta.get("pages") or [])
-                if meta.get("kind") == "pages" and meta.get("pages"):
-                    base["cover"] = f"/api/books/{meta['id']}/pages/1"
-                self._summary_cache[d.name] = (key, base)
             s = dict(base)
             if (d / "narrator" / "index.json").exists():
                 s["narrator"] = True
@@ -987,8 +994,10 @@ class Handler(BaseHTTPRequestHandler):
             for d in self.store.books.iterdir():
                 if (d / "narrator-inbox" / "job.json").exists() and ID_RE.match(d.name):
                     st = self.store.inbox_state(d.name)
-                    meta = self.store.read_meta(d.name) or {}
-                    jobs.append({"book": d.name, "title": meta.get("title"), "plan": st.get("plan"), "job": st.get("job"), "status": st.get("status")})
+                    # The narrator worker asks every 30 s, and finished jobs stay listed: the title comes
+                    # from the summary kept in memory, not from reading the whole book each time.
+                    base = self.store.summary_base(d) or {}
+                    jobs.append({"book": d.name, "title": base.get("title"), "plan": st.get("plan"), "job": st.get("job"), "status": st.get("status")})
             return self.send_json(jobs)
         if len(parts) == 3 and parts[0] == "books" and parts[2] == "narrator-inbox":
             return self.send_json(self.store.inbox_state(parts[1]))

@@ -401,6 +401,17 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("narrator", json.loads(self.req("GET", "/api/books")[2])[0])
         self.assertTrue(any(p.name.startswith("abc123-narrator-") for p in (self.root / "data" / "trash").iterdir()))
 
+    def test_narrator_jobs_do_not_read_the_whole_book_again(self):
+        self.req("PUT", "/api/books/abc123", {"title": "Comic", "kind": "text", "created": 1, "text": "hello"})
+        self.req("PUT", "/api/books/abc123/narrator-inbox/job.json", {"mode": "auto"})
+        titles = lambda: [j["title"] for j in json.loads(self.req("GET", "/api/narrator-jobs")[2])]
+        self.assertEqual(titles(), ["Comic"])
+        with mock.patch.object(server.Store, "read_meta", side_effect=AssertionError("read the whole book")):
+            self.assertEqual(titles(), ["Comic"])
+        # A renamed book shows its new name at once.
+        self.req("PUT", "/api/books/abc123", {"title": "Renamed", "kind": "text", "created": 1, "text": "hello"})
+        self.assertEqual(titles(), ["Renamed"])
+
     def test_vocab_api_and_progress(self):
         self.req("PUT", "/api/books/book01", {"title": "Dragon Quest", "kind": "text", "text": "Hi"})
         now = int(server.time.time() * 1000)
