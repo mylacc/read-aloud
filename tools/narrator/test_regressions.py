@@ -7,8 +7,10 @@ See test/regressions/README.md for how to add a test with each bug fix.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -261,6 +263,61 @@ class TestNoCleanTakeAmongTheFirstFour(unittest.TestCase):
         good, clean = narrator.judge_word(None, None, "their", False, self.takes(12), self.Verdicts(clean=set()))
         self.assertEqual(clean, 0)
         self.assertEqual([i for i, _ in good], [0, 1, 2])
+
+
+class RedoMeasuresNoTakeTwice(unittest.TestCase):
+    """A Redo cuts and ranks the same takes of the same audiobook: the recognizer and the pitch tracker
+    ran again on up to twelve takes of every word. Kept in scored.json, and the ranking is the same."""
+
+    def setUp(self):
+        self.audio = FakeAudio(frames(*[(0.3, 0.001), (0.2, 0.2)] * 20))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.listened: list[bytes] = []
+        self.pitched = 0
+
+        def similarity(x, word):
+            self.listened.append(x.tobytes())
+            return (int(abs(float(x.sum())) * 1e6) % 97) / 97 + 1 / 3
+
+        def pitch(x):
+            self.pitched += 1
+            return 100 + len(x) / 7
+
+        self.enter(mock.patch.object(narrator, "recognizer", lambda: mock.Mock(similarity=similarity)))
+        self.enter(mock.patch.object(narrator, "median_f0", pitch))
+
+    def enter(self, patch) -> None:
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def rank(self, cache, shift: float = 0.0):
+        takes = [narrator.Instance("their", 0.3 + i / 2 + shift, 0.5 + i / 2, 0.9 - i / 100, 0.3, 0.3, False, 0.15 + i / 2, 0.65 + i / 2) for i in range(18)]
+        return [(c.s, c.score, c.f0, c.heard, c.feats) for c in narrator.score_instances(self.audio, takes, 120.0, cache=cache)]
+
+    def test_the_second_ranking_is_the_same_and_listens_to_nothing(self):
+        plain = self.rank(None)
+        first = narrator.ScoreCache(self.work / "scored.json")
+        self.assertEqual(self.rank(first), plain)
+        first.save()
+        self.assertEqual((len(self.listened), self.pitched), (24, 24))
+        again = narrator.ScoreCache(self.work / "scored.json")
+        self.assertEqual(self.rank(again), plain, "read back from disk, to the last digit")
+        self.assertEqual((len(self.listened), self.pitched), (24, 24))
+
+    def test_a_take_cut_elsewhere_is_measured_again(self):
+        cache = narrator.ScoreCache(None)
+        self.rank(cache)
+        self.assertEqual(self.rank(cache, shift=0.01), self.rank(None, shift=0.01))
+        self.assertEqual(len(self.listened), 36)
+
+    def test_another_recording_in_the_same_folder_is_measured_again(self):
+        first = narrator.ScoreCache(self.work / "scored.json", samples=1000)
+        self.rank(first)
+        first.save()
+        self.rank(narrator.ScoreCache(self.work / "scored.json", samples=1001))
+        self.assertEqual(len(self.listened), 24)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import functools
 import json
 import math
 import os
@@ -49,7 +50,7 @@ PAD_S = 0.05  # word list clips: padding each side
 CTX_PAD_BEFORE = 0.04  # in-story clips: around the aligned word
 CTX_PAD_AFTER = 0.03
 FADE_S = 0.01
-CUTS = 5  # bump when word_bounds cuts clips differently, or a clip is judged differently (judged.json keeps verdicts per cut)
+CUTS = 5  # bump when word_bounds cuts clips differently, or a clip is judged or scored differently (judged.json and scored.json keep the answers per cut)
 RUN_ON_S = 0.1  # word list clips: a gap shorter than this between words is no pause
 GAP_S = 0.15  # silence between clips inside a pack file
 CLIPS_PER_FILE = 40
@@ -912,6 +913,36 @@ class JudgeCache:
             write_atomic(self.path, json.dumps(self.seen).encode())
 
 
+class ScoreCache:
+    """Each take's pitch and how well the recognizer hears the word in it, saved as they come: a pack
+    made again from the same audiobook ("Redo") measures only the takes it has not measured before."""
+
+    def __init__(self, path: Path | None, samples: int = 0):
+        self.path = path
+        self.samples = samples  # the audiobook's length: another recording in the same folder shares nothing
+        self.seen: dict[str, float] = {}
+        self.new = 0
+        if path and path.exists():
+            try:
+                self.seen = json.loads(path.read_text())
+            except (OSError, ValueError):
+                pass
+
+    def get(self, what: str, c: "Instance", measure) -> float:
+        # Everything word_clip cuts by, exactly: the same key is the same clip.
+        key = f"{CUTS}|{self.samples}|{what}|{c.word}|{c.s!r}|{c.e!r}|{c.lo_lim!r}|{c.hi_lim!r}|{c.gap_before!r}|{c.gap_after!r}"
+        if key not in self.seen:
+            self.seen[key] = measure()
+            self.new += 1
+            if self.new % 2000 == 0:
+                self.save()
+        return self.seen[key]
+
+    def save(self) -> None:
+        if self.path and self.new:
+            write_atomic(self.path, json.dumps(self.seen).encode())
+
+
 def judge_word(audio: Audio, judge: Judges, word: str, name: bool, cands: list[Instance], cache: JudgeCache | None = None) -> list[tuple[int, float]]:
     """Word list: (candidate number, end trim) of 1 + ALTS candidates, the ones Whisper hears as
     the word first. Whisper only orders them: a word the narrator says always gets a clip.
@@ -1045,7 +1076,7 @@ def pauses(audio: Audio, s: float, e: float) -> tuple[float, float]:
     return before * 0.01, after * 0.01
 
 
-def score_instances(audio: Audio, cands: list[Instance], narrator_f0: float, top: int = 12) -> list[Instance]:
+def score_instances(audio: Audio, cands: list[Instance], narrator_f0: float, top: int = 12, cache: ScoreCache | None = None) -> list[Instance]:
     """Rank one word's instances: confident alignment, a pause after it, a typical length, the narrator's own pitch."""
     if not cands:
         return []
@@ -1066,17 +1097,18 @@ def score_instances(audio: Audio, cands: list[Instance], narrator_f0: float, top
     # The front runners are cut and listened to: a character voice sits far from the
     # narrator's usual pitch, and a clip the recognizer can't hear as the word (a bit
     # of the next word in it, a swallowed ending) loses.
+    cache = cache or ScoreCache(None)
     for c in cands[:top]:
-        x = word_clip(audio, c)
+        x = functools.cache(lambda c=c: word_clip(audio, c))  # cut only when something has to be measured
         # Pauses measured in the audio, not the aligner's gaps (which can be invented).
         pb, pa = pauses(audio, c.s, c.e)
         c.feats["after"] = 1.5 * min(pa, 0.25) / 0.25
         c.feats["before"] = 1.0 * min(pb, 0.2) / 0.2
         if narrator_f0 > 0:
-            c.f0 = median_f0(x)
+            c.f0 = cache.get("f0", c, lambda: median_f0(x()))
             off = abs(math.log2(c.f0 / narrator_f0)) if c.f0 > 0 else 0.3
             c.feats["pitch"] = -2.5 * max(0.0, off - 0.2)
-        c.heard = recognizer().similarity(x, c.word)
+        c.heard = cache.get("heard", c, lambda: recognizer().similarity(x(), c.word))
         c.feats["heard"] = 4.0 * c.heard
         c.score = sum(c.feats.values())
     cands[:top] = sorted(cands[:top], key=lambda c: -c.score)
@@ -1216,16 +1248,18 @@ def build(
     clips: dict[str, list[np.ndarray]] = {}
     rejected = 0
     jobs: list[tuple[str, bool, list[Instance]]] = []
+    scores = ScoreCache(work / "scored.json", len(audio.pcm))
     # Words whose first clip Whisper heard as just that word.
     clean_words: set[str] = set()
     for w in order:
-        ranked = score_instances(audio, inst[w], f0)
+        ranked = score_instances(audio, inst[w], f0, cache=scores)
         # Forced alignment gives one-letter words ("I", "a") a sliver; refine() widens it when cut.
         usable = [c for c in ranked[:12] if c.p >= 0.3 and c.e - c.s >= (0.03 if len(w) == 1 else 0.08)] or ranked[:12]
         # Clips the aligner's own model can make out go first.
         ranked = sorted(usable, key=lambda c: c.heard < MIN_HEARD)
         if ranked:
             jobs.append((w, w in names, ranked[:MORE_TRIES]))
+    scores.save()
     judge = Judges(judge_model.split(",")) if judge_model else None
     cache = JudgeCache(work / "judged.json")
     started = time.time()
