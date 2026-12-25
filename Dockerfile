@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-alpine AS builder
+# The web app is the same files on every platform: build it once, natively, not again under emulation.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
 WORKDIR /build
 COPY package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
